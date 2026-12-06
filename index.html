@@ -96,7 +96,7 @@ canvas{width:100%;height:160px;display:block}
   <section id="p-patients"><h2>Danh sách bệnh nhân</h2><div class="card"><div class="row"><button onclick="addPt()">+ Thêm bệnh nhân</button></div><div id="pt-t"></div></div><div class="card" id="pt-d"></div></section>
   <section id="p-devices"><h2>Trạng thái thiết bị ESP32</h2><div class="card"><table><thead><tr><th>Node</th><th>Trạng thái</th><th>RSSI</th><th>Uptime</th><th>Reset</th><th>Pin</th><th>Cập nhật</th><th>Chu kỳ gửi (s)</th><th></th></tr></thead><tbody id="dv-t"></tbody></table></div></section>
   <section id="p-thresholds"><h2>Ngưỡng cảnh báo</h2><div class="card"><div class="grid" id="th-f"></div><div class="row"><button onclick="saveTH()">Lưu &amp; gửi xuống ESP32</button><button class="g" onclick="resetTH()">Khôi phục mặc định</button></div><div class="mut">Chỉ chủ hệ thống được chỉnh ngưỡng.</div></div></section>
-  <section id="p-users"><h2>Quản lý tài khoản</h2><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi chủ hệ thống duyệt (Khách chỉ xem, Y tá được điều khiển).</div></div></section>
+  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi chủ hệ thống duyệt (Khách chỉ xem, Y tá được điều khiển).</div></div></section>
   <section id="p-profile"><h2>Hồ sơ của tôi</h2><div class="card" id="pf"></div><div class="card"><b>Hoạt động gần đây của tôi</b><div class="ev" id="pf-a"></div></div></section>
   <section id="p-shift"><h2>Ca trực</h2><div class="card"><div class="row"><span id="sh-t" class="mut"></span><button class="g" onclick="newShift()">Bắt đầu ca mới</button><button onclick="exportShift()">⬇ Xuất tóm tắt (.txt)</button></div>
    <div class="grid" id="sh-k"></div><textarea id="sh-note" rows="3" style="width:100%" placeholder="Ghi chú bàn giao ca..."></textarea></div>
@@ -129,7 +129,7 @@ IDS.forEach(i=>{Hist[i]=Hist[i]||{};CFG[i]=2});
 $('#pre').value=localStorage.hpre||'hosp-'+Math.random().toString(36).slice(2,7);
 
 const can=a=>a==='ctl'?user.role!=='guest':user.role==='doctor';
-function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2500)}
+function toast(t,ms){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',ms||2500)}
 const fT=t=>new Date(t).toLocaleString('vi-VN');
 const fUp=s=>s==null?'--':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m';
 // ---------- tài khoản (Firebase Authentication + Firestore) ----------
@@ -139,12 +139,22 @@ const fbOK=!FB.apiKey.startsWith('DAN_');let auth,fs,lmode='in',synced=false,see
 const DEPTS=['Nội trú','Cấp cứu','Dược','Hành chính','Khác'];
 const OWNER_EMAIL='taiphamhuy115@gmail.com';   // chủ hệ thống: duy nhất, có toàn quyền (Rules cũng kiểm email này)
 const EJ={service:'service_q77et4z',template:'template_jrjjpms',key:'y6kNtqRoxy9DHsei4'}; // EmailJS: gửi email báo chủ khi có người đăng ký
+async function sendEJ(params){
+ try{const rs=await fetch('https://api.emailjs.com/api/v1.0/email/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:EJ.service,template_id:EJ.template,user_id:EJ.key,template_params:params})});
+  const t=await rs.text();if(!rs.ok)console.warn('EmailJS lỗi',rs.status,t);return{ok:rs.ok,status:rs.status,text:t}}
+ catch(e){console.warn('EmailJS lỗi mạng',e);return{ok:false,status:0,text:String(e)}}}
 async function notifyOwner(uid,x){if(EJ.key.startsWith('DAN_')||(x.email||'').toLowerCase()===OWNER_EMAIL)return;
- try{const rs=await fetch('https://api.emailjs.com/api/v1.0/email/send',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({service_id:EJ.service,template_id:EJ.template,user_id:EJ.key,template_params:{name:x.name,email:x.email,phone:x.phone||'—',dept:x.dept||'—',link:location.origin+location.pathname+'?duyet='+uid}})});if(!rs.ok)console.warn('EmailJS lỗi',rs.status,await rs.text())}catch(e){console.warn('EmailJS lỗi mạng',e)}}
+ return sendEJ({name:x.name,email:x.email,phone:x.phone||'—',dept:x.dept||'—',link:location.origin+location.pathname+'?duyet='+uid})}
+async function testMail(){$('#ap').innerHTML='<div class="card mut">Đang kiểm tra Firestore và EmailJS...</div>';
+ let f='OK, kết nối được';try{await withTimeout(fs.doc('config/bridge').get(),8000)}catch(e){f='LỖI: '+(e.code||e.message)+' (thường do tiện ích chặn quảng cáo hoặc Tracking Prevention)'}
+ const r=await sendEJ({name:'Người thử',email:'thu@example.com',phone:'0900000000',dept:'Nội trú',link:location.origin+location.pathname});
+ $('#ap').innerHTML=`<div class="card ${r.ok&&f[0]==='O'?'':'al'}"><b>Kết quả kiểm tra</b><div class="mt">Firestore<b>${esc(f)}</b></div><div class="mt">EmailJS: mã trạng thái<b>${r.status}</b></div><div class="mt">EmailJS: phản hồi<b>${esc(r.text)}</b></div><div class="mut" style="margin-top:6px">${r.ok?'EmailJS gửi được: kiểm tra Gmail (cả Spam).':'EmailJS gửi thất bại, xem phản hồi ở trên.'}</div></div>`}
 if(fbOK){firebase.initializeApp(FB);auth=firebase.auth();fs=firebase.firestore()}else $('#le').textContent='Chưa cấu hình Firebase: tạo/đăng nhập tài khoản và lưu dữ liệu chưa hoạt động.';
 if(fbOK)$('#try').style.display='none';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,j)=>setTimeout(()=>j(new Error('timeout')),ms))]);
+let fsWarned=false;function fsWarn(e){if(fsWarned||(e&&e.code==='permission-denied'))return;fsWarned=true;
+ toast('Không kết nối được Firestore. Hãy tắt tiện ích chặn quảng cáo / Tracking Prevention cho trang này rồi tải lại (Ctrl+F5).',12000)}
 const hh=t=>{let h=5381;for(const c of t)h=((h<<5)+h+c.charCodeAt(0))>>>0;return h.toString(36)};
 const cloud=()=>fbOK&&!!user.uid&&can('ctl');
 function cSet(p,d){if(cloud()&&!p.includes('undefined'))fs.doc(p).set(d,{merge:true}).catch(()=>{})}
@@ -158,8 +168,12 @@ async function submitAuth(){
  try{if(lmode==='up'){const n=$('#lu').value.trim();if(!n)return $('#le').textContent='Nhập họ tên';
    if(pw.length<6)return $('#le').textContent='Mật khẩu tối thiểu 6 ký tự';if(pw!==$('#lp2').value)return $('#le').textContent='Hai mật khẩu không khớp';
    registering=true;const c=await auth.createUserWithEmailAndPassword(em,pw);
-   await fs.doc('users/'+c.user.uid).set({name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,prefs:{snd:true,aol:true}});
-   notifyOwner(c.user.uid,{name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value});try{await c.user.sendEmailVerification()}catch(e){}registering=false;route(c.user)}
+   const prof={name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,prefs:{snd:true,aol:true}};
+   notifyOwner(c.user.uid,prof);                     // báo chủ ngay, không chờ Firestore
+   try{await c.user.sendEmailVerification()}catch(e){}  // gửi email xác minh ngay
+   try{await withTimeout(fs.doc('users/'+c.user.uid).set(prof),10000)}
+   catch(e){toast('Đã tạo tài khoản nhưng chưa lưu được hồ sơ: trình duyệt đang chặn Firestore. Hãy tắt tiện ích chặn quảng cáo cho trang này rồi đăng nhập lại.',12000)}
+   registering=false;route(c.user)}
   else await auth.signInWithEmailAndPassword(em,pw)}catch(e){registering=false;$('#le').textContent=vn(e)}}
 async function googleLogin(){if(!fbOK)return;const p=new firebase.auth.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
  $('#le').textContent='Đang mở cửa sổ Google...';
@@ -174,9 +188,9 @@ async function resetPw(){if(!fbOK)return;const em=$('#lm').value.trim();if(!em)r
 if(fbOK)auth.onAuthStateChanged(u=>{if(!u||registering)return;route(u)});
 // định tuyến: chưa xác minh email → chờ xác minh; Chờ duyệt/Bị khóa → màn hình chờ; Khách/Y tá/Bác sĩ → vào trang
 async function route(u){let x=null;
- try{const r=fs.doc('users/'+u.uid),d=await r.get();
+ try{const r=fs.doc('users/'+u.uid),d=await withTimeout(r.get(),8000);
   if(d.exists){x=d.data();r.update({lastLogin:Date.now(),verified:u.emailVerified}).catch(()=>{})}
-  else{x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};await r.set(x);notifyOwner(u.uid,x)}}catch(e){}
+  else{x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};notifyOwner(u.uid,x);await withTimeout(r.set(x),10000)}}catch(e){fsWarn(e)}
  if(!x)x={name:u.email,role:'pending'};
  const isOwner=u.emailVerified&&(u.email||'').toLowerCase()===OWNER_EMAIL;
  if(isOwner&&x.role!=='doctor'){x.role='doctor';fs.doc('users/'+u.uid).update({role:'doctor'}).catch(()=>{})}
@@ -204,13 +218,13 @@ function savePrefs(){if(fbOK&&user.uid)fs.doc('users/'+user.uid).update({prefs:{
 
 // ---------- đồng bộ dữ liệu dùng chung lên Firestore ----------
 function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
- fs.collection('alerts').orderBy('t','desc').limit(200).onSnapshot(q=>{ALERTS=q.docs.map(d=>({...d.data(),docId:d.id}));ver++;render()},()=>{});
- fs.collection('events').orderBy('t','desc').limit(300).onSnapshot(q=>{EV=q.docs.map(d=>d.data());render()},()=>{});
+ fs.collection('alerts').orderBy('t','desc').limit(200).onSnapshot(q=>{ALERTS=q.docs.map(d=>({...d.data(),docId:d.id}));ver++;render()},fsWarn);
+ fs.collection('events').orderBy('t','desc').limit(300).onSnapshot(q=>{EV=q.docs.map(d=>d.data());render()},fsWarn);
  fs.collection('patients').onSnapshot(q=>{if(q.empty&&can('ctl')&&!seeded){seeded=true;PT.forEach((p,i)=>cSet('patients/seed'+i,p))}
-  else if(!q.empty){PT=q.docs.map(d=>({...d.data(),docId:d.id}));if(page==='patients')ptT()}},()=>{});
- fs.doc('config/thresholds').onSnapshot(d=>{if(d.exists){TH=Object.assign({},TH0,d.data());if(page==='thresholds')thBuild()}},()=>{});
- fs.doc('config/bridge').onSnapshot(d=>{bridgeAt=d.exists?(d.data().lastSeen||0):0},()=>{});
- fs.doc('config/shift').onSnapshot(d=>{if(d.exists&&d.data().start)shiftStart=d.data().start},()=>{})}
+  else if(!q.empty){PT=q.docs.map(d=>({...d.data(),docId:d.id}));if(page==='patients')ptT()}},fsWarn);
+ fs.doc('config/thresholds').onSnapshot(d=>{if(d.exists){TH=Object.assign({},TH0,d.data());if(page==='thresholds')thBuild()}},fsWarn);
+ fs.doc('config/bridge').onSnapshot(d=>{bridgeAt=d.exists?(d.data().lastSeen||0):0},fsWarn);
+ fs.doc('config/shift').onSnapshot(d=>{if(d.exists&&d.data().start)shiftStart=d.data().start},fsWarn)}
 // gom số đo theo phút rồi ghi readings/{node}/min/{phút}; nhiều trang cùng mở sẽ ghi đè cùng 1 tài liệu
 const AG={};
 function agg(id,j){const m=Math.floor(Date.now()/60000);let a=AG[id];if(a&&a.m!==m){flushAg(id);a=null}if(!a)a=AG[id]={m,k:{}};
