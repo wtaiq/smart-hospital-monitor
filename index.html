@@ -163,6 +163,14 @@ async function restW(op,path,data){const t=await auth.currentUser.getIdToken();
  let u=`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/${path}`;const o={headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'}};
  if(op==='del')o.method='DELETE';else{o.method='PATCH';o.body=fbody(data);if(op==='update')u+='?'+Object.keys(data).map(k=>'updateMask.fieldPaths='+encodeURIComponent(k)).join('&')}
  const r=await fetch(u,o);if(!r.ok)throw new Error('REST '+r.status+' '+(await r.text()).slice(0,120))}
+const fvd=v=>{if(!v)return null;if('stringValue' in v)return v.stringValue;if('integerValue' in v)return +v.integerValue;if('doubleValue' in v)return v.doubleValue;if('booleanValue' in v)return v.booleanValue;if('timestampValue' in v)return Date.parse(v.timestampValue);
+ if('mapValue' in v){const o={},f=v.mapValue.fields||{};for(const k in f)o[k]=fvd(f[k]);return o}if('arrayValue' in v)return(v.arrayValue.values||[]).map(fvd);return null};
+// Đọc 1 tài liệu bằng REST (dự phòng khi kênh Listen của SDK bị chặn). Trả null nếu không tồn tại.
+async function restGet(path){const t=await auth.currentUser.getIdToken();
+ const r=await fetch(`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/${path}`,{headers:{Authorization:'Bearer '+t}});
+ if(r.status===404)return null;if(!r.ok)throw new Error('REST '+r.status);const j=await r.json(),o={},f=j.fields||{};for(const k in f)o[k]=fvd(f[k]);return o}
+// Sau khi chủ lưu vai trò: đọc lại từ máy chủ để chắc chắn đã ghi thật
+async function roleSaved(id,v){try{const o=await withTimeout(restGet('users/'+id),8000);return !!o&&o.role===v}catch(e){return null}}
 async function fsW(op,path,data){const d=fs.doc(path);
  try{await withTimeout(op==='set'?d.set(data):op==='update'?d.update(data):d.delete(),6000)}
  catch(e){if(e.code==='permission-denied')throw e;await restW(op,path,data)}}
@@ -197,25 +205,34 @@ async function resetPw(){if(!fbOK)return;const em=$('#lm').value.trim();if(!em)r
  try{await auth.sendPasswordResetEmail(em);$('#le').textContent='Đã gửi email đặt lại mật khẩu (kiểm tra cả hộp thư rác)'}catch(e){$('#le').textContent=vn(e)}}
 if(fbOK)auth.onAuthStateChanged(u=>{if(!u||registering)return;route(u)});
 // định tuyến: chưa xác minh email → chờ xác minh; Chờ duyệt/Bị khóa → màn hình chờ; Khách/Y tá/Bác sĩ → vào trang
-async function route(u){let x=null;
- try{const r=fs.doc('users/'+u.uid),d=await withTimeout(r.get(),8000);
-  if(d.exists){x=d.data();r.update({lastLogin:Date.now(),verified:u.emailVerified}).catch(()=>{})}
-  else{x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};notifyOwner(u.uid,x);await fsW('set','users/'+u.uid,x)}}catch(e){fsWarn(e)}
- if(!x)x={name:u.email,role:'pending'};
+let gateT=0,GD='--';
+async function route(u,silent){let x=null;
+ GD='đang đọc...';
+ try{const r=fs.doc('users/'+u.uid);let d;
+  try{d=await withTimeout(r.get({source:'server'}),5000)}
+  catch(e1){if(e1.code==='permission-denied')throw e1;const o=await restGet('users/'+u.uid);d={exists:!!o,data:()=>o}}
+  if(d.exists){x=d.data();if(!silent)r.update({lastLogin:Date.now(),verified:u.emailVerified}).catch(()=>{})}
+  else if(!silent){x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};notifyOwner(u.uid,x);await fsW('set','users/'+u.uid,x)}}catch(e){GD='KHÔNG đọc được hồ sơ ('+(e.code||e.message)+')';if(!silent)fsWarn(e)}
+ if(!x)x={name:u.email,role:'pending'};else GD=ROLE[x.role]||String(x.role);
  const isOwner=u.emailVerified&&(u.email||'').toLowerCase()===OWNER_EMAIL;
  if(isOwner&&x.role!=='doctor'){x.role='doctor';fs.doc('users/'+u.uid).update({role:'doctor'}).catch(()=>{})}
- if(!u.emailVerified)return showGate('verify',u);
- if(x.role==='blocked')return showGate('blocked',u);
- if(!(isOwner?['doctor']:['nurse','guest']).includes(x.role))return showGate('pending',u);
+ if(x.role==='blocked'){showGate('blocked',u);return 'blocked'}
+ // Chủ đã duyệt (Khách/Y tá) thì vào được ngay, không bắt buộc đã bấm xác minh email. Chưa duyệt thì vẫn phải đợi.
+ if(!(isOwner?['doctor']:['nurse','guest']).includes(x.role)){showGate(u.emailVerified?'pending':'verify',u);return 'wait'}
  if(x.prefs){if(x.prefs.snd!=null)$('#snd').checked=x.prefs.snd;if(x.prefs.aol!=null)$('#aol').checked=x.prefs.aol;if(x.prefs.url)$('#url').value=x.prefs.url;if(x.prefs.pre)$('#pre').value=x.prefs.pre}
- $('#gate').style.display='none';enter({uid:u.uid,name:x.name,role:x.role})}
+ clearInterval(gateT);gateT=0;$('#gate').style.display='none';enter({uid:u.uid,name:x.name,role:x.role});return 'in'}
 function showGate(kind,u){$('#login').style.display='none';$('#gate').style.display='grid';
- const T={verify:['Xác minh email','Đã gửi email xác minh tới '+esc(u.email)+'. Bấm vào liên kết trong email (kiểm tra cả thư rác) rồi bấm "Tôi đã xác minh".'],
-  pending:['Đang chờ duyệt','Email đã xác minh. Yêu cầu đăng ký đã được gửi tới chủ hệ thống để duyệt. Bạn sẽ xem được số liệu sau khi được chấp nhận.'],
-  blocked:['Tài khoản bị khóa','Tài khoản này đã bị khóa. Vui lòng liên hệ quản trị viên.']}[kind];
- $('#g-t').textContent=T[0];$('#g-m').innerHTML=T[1];
- $('#g-b').innerHTML=(kind==='verify'?'<button onclick="resendVerify()">Gửi lại email</button><button onclick="recheck()">Tôi đã xác minh</button>':kind==='pending'?'<button onclick="recheck()">Kiểm tra lại</button>':'')+'<button class="g" onclick="logout()">Đăng xuất</button>'}
-async function recheck(){const u=auth.currentUser;if(!u)return;try{await u.reload();await u.getIdToken(true)}catch(e){}route(auth.currentUser)}
+ if(kind==='blocked'){$('#g-t').textContent='Tài khoản bị từ chối / khóa';$('#g-m').innerHTML='Chủ hệ thống đã từ chối hoặc khóa tài khoản này. Vui lòng liên hệ chủ hệ thống.';
+  $('#g-b').innerHTML='<button class="g" onclick="logout()">Đăng xuất</button>';return}
+ const ev=!!u.emailVerified;
+ $('#g-t').textContent='Đang chờ chủ hệ thống duyệt';
+ $('#g-m').innerHTML=`<div class="mt">Email<b>${esc(u.email)}</b></div><div class="mt">Xác minh email<b>${ev?'✔ Đã xác minh':'✖ Chưa xác minh'}</b></div><div class="mt">Chủ hệ thống duyệt<b>⏳ Đang chờ</b></div><div class="mt">Vai trò máy chủ ghi nhận<b>${esc(GD)}</b></div>
+  <div style="margin-top:8px">${ev?'Yêu cầu đã được gửi tới chủ hệ thống.':'Đã gửi email xác minh tới '+esc(u.email)+' (kiểm tra cả thư rác).'} Khi chủ đã duyệt, bạn chỉ cần bấm <b>"Tôi đã xác nhận"</b> (hoặc đợi vài giây, trang tự kiểm tra) là vào được. Nếu chủ chưa duyệt thì vẫn phải đợi.</div>`;
+ $('#g-b').innerHTML=(ev?'':'<button class="g" onclick="resendVerify()">Gửi lại email</button>')+'<button onclick="recheck()">Tôi đã xác nhận</button><button class="g" onclick="logout()">Đăng xuất</button>';
+ if(!gateT)gateT=setInterval(gatePoll,6000)}
+async function gatePoll(){const u=auth.currentUser;if(!u||$('#gate').style.display==='none')return;try{await u.reload()}catch(e){}route(auth.currentUser,true)}
+async function recheck(){const u=auth.currentUser;if(!u)return;try{await u.reload();await u.getIdToken(true)}catch(e){}
+ const s=await route(auth.currentUser);if(s==='wait')toast('Chủ hệ thống chưa duyệt tài khoản này, vui lòng đợi',4000);else if(s==='blocked')toast('Tài khoản đã bị từ chối',4000)}
 async function resendVerify(){try{await auth.currentUser.sendEmailVerification();toast('Đã gửi lại email xác minh')}catch(e){toast(vn(e))}}
 // tự đăng xuất khi không hoạt động 15 phút (bỏ tick ở thanh trên cho màn hình giám sát cố định)
 let lastAct=Date.now();['mousemove','keydown','click','touchstart'].forEach(e=>addEventListener(e,()=>lastAct=Date.now(),{passive:true}));
@@ -249,20 +266,27 @@ async function loadHC(n){if(!fbOK||!user.uid)return;try{const q=await fs.collect
 // ---------- tài khoản: quản lý & hồ sơ ----------
 const AP=new URLSearchParams(location.search).get('duyet');
 async function apCard(){if(!AP||user.role!=='doctor')return;go('users');
- try{const d=await fs.doc('users/'+AP).get();if(!d.exists||d.data().role!=='pending')return $('#ap').innerHTML='<div class="card mut">Yêu cầu này đã được xử lý hoặc không còn tồn tại.</div>';const x=d.data();
+ try{const d=await fs.doc('users/'+AP).get();if(!d.exists||d.data().role!=='pending')return $('#ap').innerHTML='<div class="card mut">Yêu cầu này đã được xử lý hoặc không còn tồn tại.</div>';const x=APX=d.data();
   $('#ap').innerHTML=`<div class="card al"><b>Yêu cầu đăng ký mới</b><div class="mt">Họ tên<b>${esc(x.name)}</b></div><div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Khoa<b>${esc(x.dept)}</b></div><div class="mt">SĐT<b>${esc(x.phone)}</b></div><div class="mt">Email đã xác minh<b>${x.verified?'Có':'Chưa'}</b></div>
   <div class="row" style="margin-top:10px"><button onclick="apDo('guest')">Chấp nhận: Khách (chỉ xem)</button><button onclick="apDo('nurse')">Chấp nhận: Y tá</button><button class="g" onclick="apDo('blocked')">Từ chối (khóa)</button><button class="g" onclick="delUser(AP)">Xóa hồ sơ</button></div></div>`}catch(e){}}
-async function apDo(r){try{await fsW('update','users/'+AP,{role:r});uev(user.name+' xử lý yêu cầu đăng ký '+AP.slice(0,6)+' → '+ROLE[r]);toast('Đã xử lý');$('#ap').innerHTML='';history.replaceState(null,'',location.pathname);usBuild();usCount()}catch(e){toast('Không đủ quyền')}}
+let APX=null,UM={};
+const stB=r=>r==='pending'?'<span class="badge warn">⏳ Chờ duyệt</span>':r==='blocked'?'<span class="badge bad">⛔ Đã từ chối</span>':'<span class="badge ok">✔ Đã duyệt</span>';
+async function apDo(r){try{await fsW('update','users/'+AP,{role:r});const x=APX||{},ok=r==='guest'||r==='nurse',c=ok?'var(--ok)':'var(--bad)',sv=await roleSaved(AP,r);
+ uev(user.name+' xử lý yêu cầu đăng ký '+AP.slice(0,6)+' → '+ROLE[r]);toast(ok?'✔ Đã duyệt: '+ROLE[r]:'Đã từ chối (khóa)',4000);
+ $('#ap').innerHTML=`<div class="card" style="border-color:${c}"><b style="color:${c}">${ok?'✔ Đã duyệt':'⛔ Đã từ chối'}</b><div class="mt">Họ tên<b>${esc(x.name)}</b></div><div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Vai trò<b>${ROLE[r]}</b></div><div class="mt">Đã ghi lên máy chủ<b>${sv===true?'✔ Có':sv===false?'✖ CHƯA (kiểm tra Rules)':'? Không kiểm tra được'}</b></div><div class="mut" style="margin-top:6px">${ok?'Người đăng ký chỉ cần bấm "Tôi đã xác nhận" (hoặc đợi vài giây) là vào được.':'Người này sẽ không vào được hệ thống.'}</div></div>`;
+ history.replaceState(null,'',location.pathname);usBuild();usCount()}catch(e){toast('Không duyệt được: '+(e.code||e.message),6000)}}
 async function delUser(id){if(!confirm('Xóa hồ sơ tài khoản này? (Tài khoản đăng nhập vẫn còn trong Firebase Authentication; nếu muốn giải phóng email, hãy xóa thêm ở Firebase Console → Authentication.)'))return;
  try{await fsW('del','users/'+id);uev(user.name+' xóa hồ sơ tài khoản '+id.slice(0,6));toast('Đã xóa hồ sơ');if(id===AP){$('#ap').innerHTML='';history.replaceState(null,'',location.pathname)}usBuild();usCount()}catch(e){toast('Không xóa được: '+(e.code||e.message))}}
 async function usCount(){try{const q=await fs.collection('users').where('role','==','pending').get();const b=$('#nb2');b.textContent=q.size;b.style.display=q.size?'':'none'}catch(e){}}
 async function usBuild(){if(!fbOK||user.role!=='doctor')return $('#us-t').textContent='Chỉ chủ hệ thống (sau khi cấu hình Firebase) mới xem được danh sách.';
  const q=await fs.collection('users').get(),ord={pending:0,doctor:1,nurse:2,guest:3,blocked:4},L=q.docs.sort((a,b)=>(ord[a.data().role]??9)-(ord[b.data().role]??9));
- $('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>Email xác minh</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò</th><th></th></tr></thead><tbody>'+L.map(d=>{const x=d.data();
+ L.forEach(d=>UM[d.id]=d.data());$('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>Email xác minh</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò / Trạng thái</th><th></th></tr></thead><tbody>'+L.map(d=>{const x=d.data();
   if(d.id===user.uid)return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>✔</td><td></td><td></td><td></td><td><b>Chủ</b></td><td></td></tr>`;
-  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td><select id="r-${d.id}">${['pending','guest','nurse','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button> <button class="g" onclick="delUser('${d.id}')">Xóa</button></td></tr>`}).join('')+'</tbody></table>'}
+  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td>${stB(x.role)}<br><select id="r-${d.id}">${['pending','guest','nurse','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button> <button class="g" onclick="delUser('${d.id}')">Xóa</button></td></tr>`}).join('')+'</tbody></table>'}
 async function setRole(id){if(id===user.uid)return toast('Không thể đổi vai trò của chính mình');
- try{await fsW('update','users/'+id,{role:$('#r-'+id).value});uev(user.name+' đổi vai trò tài khoản '+id.slice(0,6)+' → '+ROLE[$('#r-'+id).value]);toast('Đã cập nhật (người đó cần đăng nhập lại)');usCount()}catch(e){toast('Không đủ quyền')}}
+ const v=$('#r-'+id).value,nm=(UM[id]||{}).name||id.slice(0,6);
+ try{await fsW('update','users/'+id,{role:v});const sv=await roleSaved(id,v);uev(user.name+' đổi vai trò tài khoản '+id.slice(0,6)+' → '+ROLE[v]);
+  if(sv===false)toast('⚠ Lưu chưa lên máy chủ, kiểm tra Rules/kết nối rồi lưu lại',8000);else toast(v==='guest'||v==='nurse'?'✔ Đã duyệt '+nm+' → '+ROLE[v]:v==='blocked'?'Đã từ chối '+nm:'Đã chuyển '+nm+' về Chờ duyệt',4000);usBuild();usCount()}catch(e){toast('Không lưu được: '+(e.code||e.message),6000)}}
 async function pfBuild(){if(!fbOK||!user.uid){$('#pf').textContent='Cần đăng nhập bằng tài khoản thật để xem hồ sơ.';return $('#pf-a').innerHTML=''}
  const d=await fs.doc('users/'+user.uid).get(),x=d.data()||{};
  $('#pf').innerHTML=`<div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Vai trò<b>${ROLE[x.role]||''}</b></div><div class="mt">Tạo lúc<b>${x.created?fT(x.created):'--'}</b></div>
