@@ -37,7 +37,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 canvas{width:100%;height:160px;display:block}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
 .ev div{padding:5px 0;border-bottom:1px solid var(--bd);font-size:13px;color:var(--mut)}.ev .bad{color:var(--bad)}.ev .ok{color:var(--ok)}
-#login{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:50}#login .card{width:320px}#login input,#login select{width:100%;margin-bottom:8px}
+#login,#gate{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:50}#gate{display:none;z-index:55}#login .card,#gate .card{width:340px}#login input,#login select{width:100%;margin-bottom:8px}
 #toast{position:fixed;bottom:16px;right:16px;background:var(--bad);color:#fff;padding:10px 14px;border-radius:8px;display:none;z-index:60}
 .ro{opacity:.5;pointer-events:none}
 @media(max-width:760px){body{flex-direction:column}aside{width:100%;height:auto;position:static}}
@@ -51,7 +51,9 @@ canvas{width:100%;height:160px;display:block}
  <input id="lm" type="email" placeholder="Email"><input id="lp" type="password" placeholder="Mật khẩu (tối thiểu 6 ký tự)"><input id="lp2" type="password" placeholder="Nhập lại mật khẩu" style="display:none">
  <button style="width:100%" id="lb" onclick="submitAuth()">Đăng nhập</button>
  <div class="mut" style="margin-top:8px"><a href="#" onclick="resetPw();return false" style="color:var(--pri)">Quên mật khẩu?</a></div><div class="mut" id="le" style="margin-top:8px"></div>
+ <button class="g" id="gb" style="width:100%;margin-top:8px" onclick="googleLogin()">Đăng nhập bằng Google</button>
  <button class="g" id="try" style="width:100%;margin-top:8px" onclick="enter({name:'Xem thử',role:'doctor'})">Xem thử (chưa cấu hình Firebase)</button></div></div>
+<div id="gate"><div class="card"><h2 id="g-t"></h2><div class="mut" id="g-m" style="margin-bottom:12px"></div><div class="row" id="g-b"></div></div></div>
 <div id="toast"></div>
 
 <aside>
@@ -65,7 +67,7 @@ canvas{width:100%;height:160px;display:block}
  <div class="nav" data-p="patients">🧑‍⚕️ Bệnh nhân</div>
  <div class="nav" data-p="devices">📡 Thiết bị ESP32</div>
  <div class="nav" data-p="thresholds">⚙️ Ngưỡng cảnh báo</div>
- <div class="nav" data-p="users" id="nv-users" style="display:none">👥 Tài khoản</div>
+ <div class="nav" data-p="users" id="nv-users" style="display:none">👥 Tài khoản <span class="nb" id="nb2" style="display:none">0</span></div>
  <div class="nav" data-p="shift">📝 Ca trực</div>
  <div class="sec">Tài khoản</div>
  <div class="mut" style="padding:0 10px" id="who">--</div>
@@ -77,7 +79,7 @@ canvas{width:100%;height:160px;display:block}
  <div class="top">
   <input id="url" value="wss://broker.emqx.io:8084/mqtt" style="width:200px"><input id="pre" style="width:120px">
   <button id="conn">Kết nối</button><button class="g" id="demo">Chạy demo</button>
-  <label class="mut"><input type="checkbox" id="snd" checked> Còi</label><span class="sp"></span><span id="st" class="badge">Chưa kết nối</span>
+  <label class="mut"><input type="checkbox" id="snd" checked> Còi</label><label class="mut"><input type="checkbox" id="aol" checked> Tự đăng xuất 15’</label><span class="sp"></span><span id="st" class="badge">Chưa kết nối</span>
  </div>
  <main>
   <section id="p-overview" class="on"><h2>Tổng quan</h2><div id="banner"></div><div class="grid" id="ov-k"></div><div class="grid" id="ov-n"></div>
@@ -119,7 +121,7 @@ const N={
  pharmacy:{n:'Lấy thuốc',ic:'💊',m:[['temp','Nhiệt độ tủ','°C',1],['door','Cửa tủ','',0,['Đóng','MỞ']],['taken','Lượt lấy hôm nay','',0],['last','Thuốc vừa lấy']],k:'lock',c:[['Mở khóa','ON'],['Khóa','OFF']],
   r:d=>[(d.temp>TH.pTmax||d.temp<TH.pTmin)&&['Nhiệt độ tủ thuốc ngoài ngưỡng','crit'],d.door&&['Cửa tủ đang mở','warn']]}
 };
-const IDS=Object.keys(N),ROLE={doctor:'Bác sĩ',nurse:'Y tá',guest:'Khách'};
+const IDS=Object.keys(N),ROLE={doctor:'Bác sĩ',nurse:'Y tá',guest:'Khách',pending:'Chờ duyệt',blocked:'Bị khóa'};
 const S={},seen={},stat={},CFG={},ACT={};let ALERTS=ls('hAL',[]),EV=ls('hEV',[]),Hist=ls('hHist',{}),PT=ls('hPT',[
  {name:'Nguyễn Văn A',bed:'101-A',dev:['vitals','fall']},{name:'Trần Thị B',bed:'102-B',dev:['vitals']},{name:'Lê Văn C',bed:'103-A',dev:['fall','room']}]);
 let shiftStart=ls('hSh',Date.now()),client,demo=null,user={name:'',role:'guest'},page='overview',ver=0,shown=-1,sel=0,lastTaken=null;
@@ -142,27 +144,49 @@ const hh=t=>{let h=5381;for(const c of t)h=((h<<5)+h+c.charCodeAt(0))>>>0;return
 const cloud=()=>fbOK&&!!user.uid&&can('ctl');
 function cSet(p,d){if(cloud()&&!p.includes('undefined'))fs.doc(p).set(d,{merge:true}).catch(()=>{})}
 function mode(m){lmode=m;['lu','lph','ldp','lp2'].forEach(i=>$('#'+i).style.display=m==='up'?'':'none');$('#lb').textContent=m==='up'?'Tạo tài khoản':'Đăng nhập';if(fbOK)$('#le').textContent=''}
-const vn=e=>({'auth/invalid-credential':'Sai email hoặc mật khẩu','auth/email-already-in-use':'Email đã được dùng','auth/weak-password':'Mật khẩu tối thiểu 6 ký tự','auth/invalid-email':'Email không hợp lệ','auth/user-not-found':'Không có tài khoản với email này'}[e.code]||e.message);
+const vn=e=>({'auth/invalid-credential':'Sai email hoặc mật khẩu','auth/email-already-in-use':'Email đã được dùng','auth/weak-password':'Mật khẩu tối thiểu 6 ký tự','auth/invalid-email':'Email không hợp lệ','auth/user-not-found':'Không có tài khoản với email này','auth/too-many-requests':'Thử quá nhiều lần, hãy đợi một lúc','auth/popup-closed-by-user':'Bạn đã đóng cửa sổ đăng nhập','auth/requires-recent-login':'Hãy đăng nhập lại rồi thử lại'}[e.code]||e.message);
+if(!fbOK)$('#gb').style.display='none';
+let registering=false;
 async function submitAuth(){
  if(!fbOK)return $('#le').textContent='Chưa cấu hình Firebase (xem hướng dẫn).';
  const em=$('#lm').value.trim(),pw=$('#lp').value;
  try{if(lmode==='up'){const n=$('#lu').value.trim();if(!n)return $('#le').textContent='Nhập họ tên';
    if(pw.length<6)return $('#le').textContent='Mật khẩu tối thiểu 6 ký tự';if(pw!==$('#lp2').value)return $('#le').textContent='Hai mật khẩu không khớp';
-   const c=await auth.createUserWithEmailAndPassword(em,pw),ph=$('#lph').value.trim(),dp=$('#ldp').value;
-   await fs.doc('users/'+c.user.uid).set({name:n,email:em,phone:ph,dept:dp,role:'guest',created:Date.now(),lastLogin:Date.now(),prefs:{snd:true}});
-   enter({uid:c.user.uid,name:n,role:'guest'});toast('Tạo tài khoản thành công. Quyền mặc định: Khách')}
-  else await auth.signInWithEmailAndPassword(em,pw)}catch(e){$('#le').textContent=vn(e)}}
+   registering=true;const c=await auth.createUserWithEmailAndPassword(em,pw);
+   await fs.doc('users/'+c.user.uid).set({name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,prefs:{snd:true,aol:true}});
+   try{await c.user.sendEmailVerification()}catch(e){}registering=false;route(c.user)}
+  else await auth.signInWithEmailAndPassword(em,pw)}catch(e){registering=false;$('#le').textContent=vn(e)}}
+async function googleLogin(){if(!fbOK)return;try{await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())}catch(e){$('#le').textContent=vn(e)}}
 async function resetPw(){if(!fbOK)return;const em=$('#lm').value.trim();if(!em)return $('#le').textContent='Nhập email rồi bấm lại "Quên mật khẩu?"';
  try{await auth.sendPasswordResetEmail(em);$('#le').textContent='Đã gửi email đặt lại mật khẩu (kiểm tra cả hộp thư rác)'}catch(e){$('#le').textContent=vn(e)}}
-if(fbOK)auth.onAuthStateChanged(async u=>{if(!u)return;let x={name:u.email,role:'guest'};
- try{const d=await fs.doc('users/'+u.uid).get();if(d.exists){x=d.data();fs.doc('users/'+u.uid).update({lastLogin:Date.now()}).catch(()=>{})}}catch(e){}
- if(x.prefs){if(x.prefs.snd!=null)$('#snd').checked=x.prefs.snd;if(x.prefs.url)$('#url').value=x.prefs.url;if(x.prefs.pre)$('#pre').value=x.prefs.pre}
- enter({uid:u.uid,name:x.name,role:x.role})});
+if(fbOK)auth.onAuthStateChanged(u=>{if(!u||registering)return;route(u)});
+// định tuyến: chưa xác minh email → chờ xác minh; Chờ duyệt/Bị khóa → màn hình chờ; Khách/Y tá/Bác sĩ → vào trang
+async function route(u){let x=null;
+ try{const r=fs.doc('users/'+u.uid),d=await r.get();
+  if(d.exists){x=d.data();r.update({lastLogin:Date.now(),verified:u.emailVerified}).catch(()=>{})}
+  else{x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};await r.set(x)}}catch(e){}
+ if(!x)x={name:u.email,role:'pending'};
+ if(!u.emailVerified)return showGate('verify',u);
+ if(x.role==='blocked')return showGate('blocked',u);
+ if(!['doctor','nurse','guest'].includes(x.role))return showGate('pending',u);
+ if(x.prefs){if(x.prefs.snd!=null)$('#snd').checked=x.prefs.snd;if(x.prefs.aol!=null)$('#aol').checked=x.prefs.aol;if(x.prefs.url)$('#url').value=x.prefs.url;if(x.prefs.pre)$('#pre').value=x.prefs.pre}
+ $('#gate').style.display='none';enter({uid:u.uid,name:x.name,role:x.role})}
+function showGate(kind,u){$('#login').style.display='none';$('#gate').style.display='grid';
+ const T={verify:['Xác minh email','Đã gửi email xác minh tới '+esc(u.email)+'. Bấm vào liên kết trong email (kiểm tra cả thư rác) rồi bấm "Tôi đã xác minh".'],
+  pending:['Đang chờ duyệt','Email đã xác minh. Tài khoản đang chờ Bác sĩ duyệt, bạn sẽ xem được số liệu sau khi được cấp quyền.'],
+  blocked:['Tài khoản bị khóa','Tài khoản này đã bị khóa. Vui lòng liên hệ quản trị viên.']}[kind];
+ $('#g-t').textContent=T[0];$('#g-m').innerHTML=T[1];
+ $('#g-b').innerHTML=(kind==='verify'?'<button onclick="resendVerify()">Gửi lại email</button><button onclick="recheck()">Tôi đã xác minh</button>':kind==='pending'?'<button onclick="recheck()">Kiểm tra lại</button>':'')+'<button class="g" onclick="logout()">Đăng xuất</button>'}
+async function recheck(){const u=auth.currentUser;if(!u)return;try{await u.reload();await u.getIdToken(true)}catch(e){}route(auth.currentUser)}
+async function resendVerify(){try{await auth.currentUser.sendEmailVerification();toast('Đã gửi lại email xác minh')}catch(e){toast(vn(e))}}
+// tự đăng xuất khi không hoạt động 15 phút (bỏ tick ở thanh trên cho màn hình giám sát cố định)
+let lastAct=Date.now();['mousemove','keydown','click','touchstart'].forEach(e=>addEventListener(e,()=>lastAct=Date.now(),{passive:true}));
+setInterval(()=>{if(!fbOK||!user.uid||!$('#aol').checked)return;const i=Date.now()-lastAct;if(i>15*60000)logout();else if(i>14*60000)toast('Sắp tự đăng xuất do không hoạt động')},20000);
 function enter(u){user=u;$('#login').style.display='none';$('#who').textContent=u.name+' · '+ROLE[u.role];
  $('#nv-users').style.display=u.role==='doctor'?'':'none';$$('.btns button').forEach(b=>b.classList.toggle('ro',!can('ctl')));
- uev('Đăng nhập: '+u.name+' ('+ROLE[u.role]+')');startSync();go('overview')}
+ uev('Đăng nhập: '+u.name+' ('+ROLE[u.role]+')');startSync();if(u.role==='doctor')usCount();go('overview')}
 function logout(){if(fbOK)auth.signOut().then(()=>location.reload());else location.reload()}
-function savePrefs(){if(fbOK&&user.uid)fs.doc('users/'+user.uid).update({prefs:{snd:$('#snd').checked,url:$('#url').value,pre:$('#pre').value}}).catch(()=>{})}
+function savePrefs(){if(fbOK&&user.uid)fs.doc('users/'+user.uid).update({prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}}).catch(()=>{})}
 
 // ---------- đồng bộ dữ liệu dùng chung lên Firestore ----------
 function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
@@ -171,33 +195,41 @@ function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
  fs.collection('patients').onSnapshot(q=>{if(q.empty&&can('ctl')&&!seeded){seeded=true;PT.forEach((p,i)=>cSet('patients/seed'+i,p))}
   else if(!q.empty){PT=q.docs.map(d=>({...d.data(),docId:d.id}));if(page==='patients')ptT()}},()=>{});
  fs.doc('config/thresholds').onSnapshot(d=>{if(d.exists){TH=Object.assign({},TH0,d.data());if(page==='thresholds')thBuild()}},()=>{});
+ fs.doc('config/bridge').onSnapshot(d=>{bridgeAt=d.exists?(d.data().lastSeen||0):0},()=>{});
  fs.doc('config/shift').onSnapshot(d=>{if(d.exists&&d.data().start)shiftStart=d.data().start},()=>{})}
 // gom số đo theo phút rồi ghi readings/{node}/min/{phút}; nhiều trang cùng mở sẽ ghi đè cùng 1 tài liệu
 const AG={};
 function agg(id,j){const m=Math.floor(Date.now()/60000);let a=AG[id];if(a&&a.m!==m){flushAg(id);a=null}if(!a)a=AG[id]={m,k:{}};
  for(const k in j){const v=j[k];if(typeof v!=='number'||k==='up'||k==='rst')continue;const x=a.k[k]=a.k[k]||{s:0,mn:1e9,mx:-1e9,n:0};x.s+=v;x.n++;x.mn=Math.min(x.mn,v);x.mx=Math.max(x.mx,v)}}
-function flushAg(id){const a=AG[id];if(!a||!cloud())return;const m={};for(const k in a.k){const x=a.k[k];m[k]={avg:+(x.s/x.n).toFixed(2),min:x.mn,max:x.mx,n:x.n}}
+function flushAg(id){const a=AG[id];if(!a||!cloud()||bridgeOn())return;const m={};for(const k in a.k){const x=a.k[k];m[k]={avg:+(x.s/x.n).toFixed(2),min:x.mn,max:x.mx,n:x.n}}
  if(Object.keys(m).length)fs.doc(`readings/${id}/min/${a.m}`).set({t:a.m*60000,m}).catch(()=>{})}
+let bridgeAt=0;const bridgeOn=()=>Date.now()-bridgeAt<120000;
 let HC={};
 async function loadHC(n){if(!fbOK||!user.uid)return;try{const q=await fs.collection(`readings/${n}/min`).where('t','>=',Date.now()-30*864e5).orderBy('t').limit(3000).get();
  HC[n]={};q.docs.forEach(d=>{const x=d.data();for(const k in x.m)(HC[n][k]=HC[n][k]||[]).push([x.t,x.m[k].avg,x.m[k].min,x.m[k].max,x.m[k].n])});hD()}catch(e){}}
 
 // ---------- tài khoản: quản lý & hồ sơ ----------
+async function usCount(){try{const q=await fs.collection('users').where('role','==','pending').get();const b=$('#nb2');b.textContent=q.size;b.style.display=q.size?'':'none'}catch(e){}}
 async function usBuild(){if(!fbOK||user.role!=='doctor')return $('#us-t').textContent='Chỉ Bác sĩ (sau khi cấu hình Firebase) mới xem được danh sách.';
- const q=await fs.collection('users').get();
- $('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò</th><th></th></tr></thead><tbody>'+q.docs.map(d=>{const x=d.data();
-  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td><select id="r-${d.id}">${['doctor','nurse','guest'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button></td></tr>`}).join('')+'</tbody></table>'}
-async function setRole(id){try{await fs.doc('users/'+id).update({role:$('#r-'+id).value});uuev(user.name+' đổi vai trò tài khoản '+id.slice(0,6));toast('Đã cập nhật (người đó cần đăng nhập lại)')}catch(e){toast('Không đủ quyền')}}
+ const q=await fs.collection('users').get(),ord={pending:0,doctor:1,nurse:2,guest:3,blocked:4},L=q.docs.sort((a,b)=>(ord[a.data().role]??9)-(ord[b.data().role]??9));
+ $('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>Email xác minh</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò</th><th></th></tr></thead><tbody>'+L.map(d=>{const x=d.data();
+  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td><select id="r-${d.id}">${['pending','guest','nurse','doctor','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button></td></tr>`}).join('')+'</tbody></table>'}
+async function setRole(id){if(id===user.uid)return toast('Không thể đổi vai trò của chính mình');
+ try{await fs.doc('users/'+id).update({role:$('#r-'+id).value});uev(user.name+' đổi vai trò tài khoản '+id.slice(0,6)+' → '+ROLE[$('#r-'+id).value]);toast('Đã cập nhật (người đó cần đăng nhập lại)');usCount()}catch(e){toast('Không đủ quyền')}}
 async function pfBuild(){if(!fbOK||!user.uid){$('#pf').textContent='Cần đăng nhập bằng tài khoản thật để xem hồ sơ.';return $('#pf-a').innerHTML=''}
  const d=await fs.doc('users/'+user.uid).get(),x=d.data()||{};
  $('#pf').innerHTML=`<div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Vai trò<b>${ROLE[x.role]||''}</b></div><div class="mt">Tạo lúc<b>${x.created?fT(x.created):'--'}</b></div>
   <div class="row" style="margin-top:10px"><input id="pf-n" value="${esc(x.name)}" placeholder="Họ tên"><input id="pf-p" value="${esc(x.phone)}" placeholder="Số điện thoại">
   <select id="pf-d">${DEPTS.map(o=>`<option ${x.dept===o?'selected':''}>${o}</option>`).join('')}</select><button onclick="pfSave()">Lưu hồ sơ &amp; tuỳ chọn</button></div><div class="mut">Tuỳ chọn (còi, broker, prefix) cũng được lưu theo tài khoản, đăng nhập máy khác vẫn còn.</div>`;
+ if(auth.currentUser?.providerData.some(p=>p.providerId==='password'))$('#pf').insertAdjacentHTML('beforeend','<div class="row" style="margin-top:12px"><input id="pw0" type="password" placeholder="Mật khẩu hiện tại"><input id="pw1" type="password" placeholder="Mật khẩu mới"><input id="pw2" type="password" placeholder="Nhập lại mật khẩu mới"><button onclick="pfPw()">Đổi mật khẩu</button></div>');
  try{const q=await fs.collection(`users/${user.uid}/activity`).orderBy('t','desc').limit(50).get();
   $('#pf-a').innerHTML=q.docs.map(a=>`<div>${fT(a.data().t)} — ${esc(a.data().text)}</div>`).join('')||'<div>Chưa có hoạt động</div>'}catch(e){}}
-async function pfSave(){try{const n=$('#pf-n').value.trim()||user.name;await fs.doc('users/'+user.uid).update({name:n,phone:$('#pf-p').value.trim(),dept:$('#pf-d').value,prefs:{snd:$('#snd').checked,url:$('#url').value,pre:$('#pre').value}});
+async function pfPw(){const u=auth.currentUser,n1=$('#pw1').value;
+ if(n1.length<6)return toast('Mật khẩu mới tối thiểu 6 ký tự');if(n1!==$('#pw2').value)return toast('Hai mật khẩu mới không khớp');
+ try{await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,$('#pw0').value));await u.updatePassword(n1);uev(user.name+' đổi mật khẩu');toast('Đã đổi mật khẩu');['pw0','pw1','pw2'].forEach(i=>$('#'+i).value='')}catch(e){toast(vn(e))}}
+async function pfSave(){try{const n=$('#pf-n').value.trim()||user.name;await fs.doc('users/'+user.uid).update({name:n,phone:$('#pf-p').value.trim(),dept:$('#pf-d').value,prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}});
  user.name=n;$('#who').textContent=n+' · '+ROLE[user.role];toast('Đã lưu hồ sơ')}catch(e){toast('Không lưu được')}}
-function ev(text,type){const t=Date.now();EV.unshift({t,text,type:type||''});if(EV.length>400)EV.pop();cSet('events/'+Math.floor(t/1000)+'_'+hh(text),{t,text,type:type||'',by:user.name})}
+function ev(text,type){const t=Date.now();EV.unshift({t,text,type:type||''});if(EV.length>400)EV.pop();if(!(/^(🔴|🟠|✔|💊)/.test(text)&&bridgeOn()))cSet('events/'+Math.floor(t/1000)+'_'+hh(text),{t,text,type:type||'',by:user.name})}
 function uev(text,type){ev(text,type);if(cloud())fs.doc(`users/${user.uid}/activity/${Date.now()}`).set({t:Date.now(),text}).catch(()=>{})}
 function beep(){if(!$('#snd').checked)return;try{const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.frequency.value=880;o.start();o.stop(a.currentTime+.25)}catch(e){}}
 
@@ -216,9 +248,9 @@ function go(p){page=p;$$('section').forEach(s=>s.classList.toggle('on',s.id==='p
 
 // ---------- dữ liệu, cảnh báo ----------
 const online=id=>stat[id]==='online'||(seen[id]&&Date.now()-seen[id]<15000);
-function mkAlert(id,msg,sev){const k=id+'|'+msg;if(ACT[k])return;const t=Date.now(),r={t,id,msg,sev,ack:null,end:null,docId:id+'_'+hh(msg)+'_'+Math.floor(t/60000)};ALERTS.unshift(r);cSet('alerts/'+r.docId,{t,id,msg,sev,end:null});if(ALERTS.length>300)ALERTS.pop();ACT[k]=r;ver++;
+function mkAlert(id,msg,sev){const k=id+'|'+msg;if(ACT[k])return;const t=Date.now(),r={t,id,msg,sev,ack:null,end:null,docId:id+'_'+hh(msg)+'_'+Math.floor(t/60000)};ALERTS.unshift(r);if(!bridgeOn())cSet('alerts/'+r.docId,{t,id,msg,sev,end:null});if(ALERTS.length>300)ALERTS.pop();ACT[k]=r;ver++;
  ev(`${sev==='crit'?'🔴':'🟠'} ${N[id].n}: ${msg}`,'bad');if(sev==='crit')beep()}
-function clAlert(k){const r=ACT[k];if(!r)return;r.end=Date.now();cSet('alerts/'+r.docId,{end:r.end});delete ACT[k];ver++;ev(`✔ ${N[r.id].n}: hết "${r.msg}"`,'ok')}
+function clAlert(k){const r=ACT[k];if(!r)return;r.end=Date.now();if(!bridgeOn())cSet('alerts/'+r.docId,{end:r.end});delete ACT[k];ver++;ev(`✔ ${N[r.id].n}: hết "${r.msg}"`,'ok')}
 function apply(id,j){
  const d=S[id]=Object.assign(S[id]||{},j);seen[id]=Date.now();agg(id,j);
  for(const k in j){if(typeof j[k]==='number'){(Hist[id][k]=Hist[id][k]||[]).push([Date.now(),j[k]]);if(Hist[id][k].length>4000)Hist[id][k].shift()}}
@@ -247,7 +279,7 @@ function render(){
  else if(page==='patients')ptD();else if(page==='devices')dvU();else if(page==='shift')rSh()}
 function rOv(){const na=Object.keys(ACT).length,on=IDS.filter(online).length;
  $('#banner').className=na?'bad':'';$('#banner').id='banner';$('#banner').textContent=na?'⚠ '+na+' cảnh báo đang hoạt động: '+Object.values(ACT).map(r=>N[r.id].n+' – '+r.msg).join(' • '):'Hệ thống bình thường';
- const K=[['Cảnh báo chưa xử lý',ALERTS.filter(a=>!a.ack).length],['ESP32 online',on+'/4'],['Bệnh nhân',PT.length],['Lượt lấy thuốc',S.pharmacy?.taken??'--']];
+ const K=[['Cảnh báo chưa xử lý',ALERTS.filter(a=>!a.ack).length],['ESP32 online',on+'/4'],['Bệnh nhân',PT.length],['Lượt lấy thuốc',S.pharmacy?.taken??'--'],['Cầu nối 24/7',bridgeOn()?'Online':'Tắt']];
  $('#ov-k').innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('');
  $('#ov-n').innerHTML=IDS.map(id=>{const al=Object.keys(ACT).some(k=>k.startsWith(id+'|')),o=N[id],d=S[id]||{};
   return`<div class="card ${al?'al':''}"><b>${o.ic} ${o.n}</b> <span class="badge ${!online(id)?'':al?'bad':'ok'}">${!online(id)?'offline':al?'CẢNH BÁO':'ổn định'}</span>`+o.m.slice(0,3).map(x=>`<div class="mt">${x[1]}<b>${fmt(x,d[x[0]])}</b></div>`).join('')+`</div>`}).join('');
