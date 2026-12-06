@@ -51,7 +51,6 @@ canvas{width:100%;height:160px;display:block}
  <input id="lm" type="email" placeholder="Email"><input id="lp" type="password" placeholder="Mật khẩu (tối thiểu 6 ký tự)"><input id="lp2" type="password" placeholder="Nhập lại mật khẩu" style="display:none">
  <button style="width:100%" id="lb" onclick="submitAuth()">Đăng nhập</button>
  <div class="mut" style="margin-top:8px"><a href="#" onclick="resetPw();return false" style="color:var(--pri)">Quên mật khẩu?</a></div><div class="mut" id="le" style="margin-top:8px"></div>
- <button class="g" id="gb" style="width:100%;margin-top:8px" onclick="googleLogin()">Đăng nhập bằng Google</button>
  <button class="g" id="try" style="width:100%;margin-top:8px" onclick="enter({name:'Xem thử',role:'doctor'})">Xem thử (chưa cấu hình Firebase)</button></div></div>
 <div id="gate"><div class="card"><h2 id="g-t"></h2><div class="mut" id="g-m" style="margin-bottom:12px"></div><div class="row" id="g-b"></div></div></div>
 <div id="toast"></div>
@@ -96,7 +95,7 @@ canvas{width:100%;height:160px;display:block}
   <section id="p-patients"><h2>Danh sách bệnh nhân</h2><div class="card"><div class="row"><button onclick="addPt()">+ Thêm bệnh nhân</button></div><div id="pt-t"></div></div><div class="card" id="pt-d"></div></section>
   <section id="p-devices"><h2>Trạng thái thiết bị ESP32</h2><div class="card"><table><thead><tr><th>Node</th><th>Trạng thái</th><th>RSSI</th><th>Uptime</th><th>Reset</th><th>Pin</th><th>Cập nhật</th><th>Chu kỳ gửi (s)</th><th></th></tr></thead><tbody id="dv-t"></tbody></table></div></section>
   <section id="p-thresholds"><h2>Ngưỡng cảnh báo</h2><div class="card"><div class="grid" id="th-f"></div><div class="row"><button onclick="saveTH()">Lưu &amp; gửi xuống ESP32</button><button class="g" onclick="resetTH()">Khôi phục mặc định</button></div><div class="mut">Chỉ chủ hệ thống được chỉnh ngưỡng.</div></div></section>
-  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi bạn duyệt (Khách chỉ xem, Y tá được điều khiển). Từ chối = khóa (giữ hồ sơ để họ không đăng ký lại); Xóa = xóa hồ sơ khỏi hệ thống.</div></div></section>
+  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button><button class="g" onclick="tidyUsers()">🧹 Gộp tài khoản trùng email &amp; đăng ký tên duy nhất</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi bạn duyệt (Khách chỉ xem, Y tá được điều khiển). Từ chối = khóa (giữ hồ sơ để họ không đăng ký lại); Xóa = xóa hồ sơ khỏi hệ thống.</div></div></section>
   <section id="p-profile"><h2>Hồ sơ của tôi</h2><div class="card" id="pf"></div><div class="card"><b>Hoạt động gần đây của tôi</b><div class="ev" id="pf-a"></div></div></section>
   <section id="p-shift"><h2>Ca trực</h2><div class="card"><div class="row"><span id="sh-t" class="mut"></span><button class="g" onclick="newShift()">Bắt đầu ca mới</button><button onclick="exportShift()">⬇ Xuất tóm tắt (.txt)</button></div>
    <div class="grid" id="sh-k"></div><textarea id="sh-note" rows="3" style="width:100%" placeholder="Ghi chú bàn giao ca..."></textarea></div>
@@ -177,30 +176,34 @@ async function fsW(op,path,data){const d=fs.doc(path);
 const cloud=()=>fbOK&&!!user.uid&&can('ctl');
 function cSet(p,d){if(cloud()&&!p.includes('undefined'))fs.doc(p).set(d,{merge:true}).catch(()=>{})}
 function mode(m){lmode=m;['lu','lph','ldp','lp2'].forEach(i=>$('#'+i).style.display=m==='up'?'':'none');$('#lb').textContent=m==='up'?'Tạo tài khoản':'Đăng nhập';if(fbOK)$('#le').textContent=''}
-const vn=e=>({'auth/invalid-credential':'Sai email hoặc mật khẩu','auth/email-already-in-use':'Email đã được dùng','auth/weak-password':'Mật khẩu tối thiểu 6 ký tự','auth/invalid-email':'Email không hợp lệ','auth/user-not-found':'Không có tài khoản với email này','auth/too-many-requests':'Thử quá nhiều lần, hãy đợi một lúc','auth/popup-closed-by-user':'Bạn đã đóng cửa sổ đăng nhập','auth/requires-recent-login':'Hãy đăng nhập lại rồi thử lại','auth/unauthorized-domain':'Tên miền này chưa được thêm vào Firebase (Authentication → Settings → Authorized domains)','auth/operation-not-allowed':'Chưa bật phương thức đăng nhập này trong Firebase (Authentication → Sign-in method)','auth/popup-blocked':'Trình duyệt đã chặn cửa sổ bật lên','auth/cancelled-popup-request':'Đã hủy, hãy bấm lại','auth/network-request-failed':'Lỗi mạng, hãy thử lại','auth/internal-error':'Lỗi nội bộ của Firebase, hãy tải lại trang'}[e.code]||e.message);
-if(!fbOK)$('#gb').style.display='none';
+const vn=e=>({'auth/invalid-credential':'Sai email hoặc mật khẩu','auth/email-already-in-use':'Email này đã có tài khoản (mỗi email chỉ 1 tài khoản), hãy đăng nhập hoặc dùng Quên mật khẩu','auth/weak-password':'Mật khẩu tối thiểu 6 ký tự','auth/invalid-email':'Email không hợp lệ','auth/user-not-found':'Không có tài khoản với email này','auth/too-many-requests':'Thử quá nhiều lần, hãy đợi một lúc','auth/popup-closed-by-user':'Bạn đã đóng cửa sổ đăng nhập','auth/requires-recent-login':'Hãy đăng nhập lại rồi thử lại','auth/unauthorized-domain':'Tên miền này chưa được thêm vào Firebase (Authentication → Settings → Authorized domains)','auth/operation-not-allowed':'Chưa bật phương thức đăng nhập này trong Firebase (Authentication → Sign-in method)','auth/popup-blocked':'Trình duyệt đã chặn cửa sổ bật lên','auth/cancelled-popup-request':'Đã hủy, hãy bấm lại','auth/network-request-failed':'Lỗi mạng, hãy thử lại','auth/internal-error':'Lỗi nội bộ của Firebase, hãy tải lại trang'}[e.code]||e.message);
 let registering=false;
+// Tên duy nhất: chuẩn hóa (bỏ dấu, hoa/thường, khoảng trắng) rồi "giữ chỗ" trong names/{khóa}; email duy nhất do Firebase Authentication đảm bảo
+const nkey=n=>String(n||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/ /g,'_');
+const pwU=u=>(u.providerData||[]).some(p=>p.providerId==='password');
+async function claimName(n,uid){const k=nkey(n);if(!k)return 'bad';
+ try{await fsW('set','names/'+k,{uid,name:n,t:Date.now()});return 'ok'}
+ catch(e){return(e.code==='permission-denied'||/REST 403/.test(e.message||''))?'taken':'err'}}
+async function releaseName(n,uid){try{const k=nkey(n);if(!k)return;const o=await restGet('names/'+k);if(o&&o.uid===uid)await fsW('del','names/'+k)}catch(e){}}
 async function submitAuth(){
  if(!fbOK)return $('#le').textContent='Chưa cấu hình Firebase (xem hướng dẫn).';
- const em=$('#lm').value.trim(),pw=$('#lp').value;
- try{if(lmode==='up'){const n=$('#lu').value.trim();if(!n)return $('#le').textContent='Nhập họ tên';
+ const em=$('#lm').value.trim().toLowerCase(),pw=$('#lp').value;
+ try{if(lmode==='up'){const n=$('#lu').value.trim().replace(/\s+/g,' ');if(!n)return $('#le').textContent='Nhập họ tên';
+   if(!nkey(n))return $('#le').textContent='Họ tên không hợp lệ';
    if(pw.length<6)return $('#le').textContent='Mật khẩu tối thiểu 6 ký tự';if(pw!==$('#lp2').value)return $('#le').textContent='Hai mật khẩu không khớp';
-   registering=true;const c=await auth.createUserWithEmailAndPassword(em,pw);
-   const prof={name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,prefs:{snd:true,aol:true}};
+   registering=true;$('#le').textContent='Đang tạo tài khoản...';
+   const c=await auth.createUserWithEmailAndPassword(em,pw);          // email trùng → Firebase báo auth/email-already-in-use
+   const cl=await claimName(n,c.user.uid);                            // tên trùng → hủy tài khoản vừa tạo
+   if(cl!=='ok'){try{await c.user.delete()}catch(e){try{await auth.signOut()}catch(e2){}}registering=false;
+    return $('#le').textContent=cl==='taken'?'Tên "'+n+'" đã có người đăng ký, hãy dùng tên khác. Tài khoản chưa được tạo.':'Không kiểm tra được tên (Firestore bị chặn?). Hãy tắt tiện ích chặn quảng cáo rồi thử lại.'}
+   const prof={name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,pw:true,prefs:{snd:true,aol:true}};
+   try{localStorage['hreg_'+em]=JSON.stringify({name:n,phone:prof.phone,dept:prof.dept})}catch(e){}
    notifyOwner(c.user.uid,prof);                     // báo chủ ngay, không chờ Firestore
    try{await c.user.sendEmailVerification()}catch(e){}  // gửi email xác minh ngay
    try{await fsW('set','users/'+c.user.uid,prof)}
    catch(e){toast('Đã tạo tài khoản nhưng chưa lưu được hồ sơ ('+(e.code||e.message)+'). Hãy tắt tiện ích chặn quảng cáo cho trang này rồi đăng nhập lại.',12000)}
    registering=false;route(c.user)}
   else await auth.signInWithEmailAndPassword(em,pw)}catch(e){registering=false;$('#le').textContent=vn(e)}}
-async function googleLogin(){if(!fbOK)return;const p=new firebase.auth.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
- $('#le').textContent='Đang mở cửa sổ Google...';
- try{await auth.signInWithPopup(p);$('#le').textContent=''}
- catch(e){const c=e.code||'';
-  if(c==='auth/popup-blocked'||c==='auth/operation-not-supported-in-this-environment'){$('#le').textContent='Cửa sổ bật lên bị chặn, đang chuyển sang trang đăng nhập Google...';
-   try{await auth.signInWithRedirect(p)}catch(e2){$('#le').textContent=vn(e2)+' ['+(e2.code||'')+']'}}
-  else $('#le').textContent=vn(e)+' ['+c+']'}}
-if(fbOK)auth.getRedirectResult().catch(e=>{$('#le').textContent=vn(e)+' ['+(e.code||'')+']'});
 async function resetPw(){if(!fbOK)return;const em=$('#lm').value.trim();if(!em)return $('#le').textContent='Nhập email rồi bấm lại "Quên mật khẩu?"';
  try{await auth.sendPasswordResetEmail(em);$('#le').textContent='Đã gửi email đặt lại mật khẩu (kiểm tra cả hộp thư rác)'}catch(e){$('#le').textContent=vn(e)}}
 if(fbOK)auth.onAuthStateChanged(u=>{if(!u||registering)return;route(u)});
@@ -211,8 +214,8 @@ async function route(u,silent){let x=null;
  try{const r=fs.doc('users/'+u.uid);let d;
   try{d=await withTimeout(r.get({source:'server'}),5000)}
   catch(e1){if(e1.code==='permission-denied')throw e1;const o=await restGet('users/'+u.uid);d={exists:!!o,data:()=>o}}
-  if(d.exists){x=d.data();if(!silent)r.update({lastLogin:Date.now(),verified:u.emailVerified}).catch(()=>{})}
-  else if(!silent){x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};notifyOwner(u.uid,x);await fsW('set','users/'+u.uid,x)}}catch(e){GD='KHÔNG đọc được hồ sơ ('+(e.code||e.message)+')';if(!silent)fsWarn(e)}
+  if(d.exists){x=d.data();if(!silent){r.update({lastLogin:Date.now(),verified:u.emailVerified,pw:pwU(u)}).catch(()=>{});try{localStorage.removeItem('hreg_'+(u.email||'').toLowerCase())}catch(e){}}}
+  else if(!silent){const sv=ls('hreg_'+(u.email||'').toLowerCase(),null);x={name:(sv&&sv.name)||u.displayName||u.email,email:u.email,phone:(sv&&sv.phone)||'',dept:(sv&&sv.dept)||'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,pw:pwU(u),prefs:{snd:true,aol:true}};if(sv)await claimName(x.name,u.uid);notifyOwner(u.uid,x);await fsW('set','users/'+u.uid,x)}}catch(e){GD='KHÔNG đọc được hồ sơ ('+(e.code||e.message)+')';if(!silent)fsWarn(e)}
  if(!x)x={name:u.email,role:'pending'};else GD=ROLE[x.role]||String(x.role);
  const isOwner=u.emailVerified&&(u.email||'').toLowerCase()===OWNER_EMAIL;
  if(isOwner&&x.role!=='doctor'){x.role='doctor';fs.doc('users/'+u.uid).update({role:'doctor'}).catch(()=>{})}
@@ -276,13 +279,36 @@ async function apDo(r){try{await fsW('update','users/'+AP,{role:r});const x=APX|
  $('#ap').innerHTML=`<div class="card" style="border-color:${c}"><b style="color:${c}">${ok?'✔ Đã duyệt':'⛔ Đã từ chối'}</b><div class="mt">Họ tên<b>${esc(x.name)}</b></div><div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Vai trò<b>${ROLE[r]}</b></div><div class="mt">Đã ghi lên máy chủ<b>${sv===true?'✔ Có':sv===false?'✖ CHƯA (kiểm tra Rules)':'? Không kiểm tra được'}</b></div><div class="mut" style="margin-top:6px">${ok?'Người đăng ký chỉ cần bấm "Tôi đã xác nhận" (hoặc đợi vài giây) là vào được.':'Người này sẽ không vào được hệ thống.'}</div></div>`;
  history.replaceState(null,'',location.pathname);usBuild();usCount()}catch(e){toast('Không duyệt được: '+(e.code||e.message),6000)}}
 async function delUser(id){if(!confirm('Xóa hồ sơ tài khoản này? (Tài khoản đăng nhập vẫn còn trong Firebase Authentication; nếu muốn giải phóng email, hãy xóa thêm ở Firebase Console → Authentication.)'))return;
- try{await fsW('del','users/'+id);uev(user.name+' xóa hồ sơ tài khoản '+id.slice(0,6));toast('Đã xóa hồ sơ');if(id===AP){$('#ap').innerHTML='';history.replaceState(null,'',location.pathname)}usBuild();usCount()}catch(e){toast('Không xóa được: '+(e.code||e.message))}}
+ const nm0=(UM[id]||{}).name;try{await fsW('del','users/'+id);releaseName(nm0,id);uev(user.name+' xóa hồ sơ tài khoản '+id.slice(0,6));toast('Đã xóa hồ sơ');if(id===AP){$('#ap').innerHTML='';history.replaceState(null,'',location.pathname)}usBuild();usCount()}catch(e){toast('Không xóa được: '+(e.code||e.message))}}
+// Gộp các hồ sơ trùng email thành 1 (giữ thông tin đăng ký ban đầu = hồ sơ tạo sớm nhất), rồi đăng ký tên duy nhất cho mọi hồ sơ
+async function tidyUsers(){if(!fbOK||user.role!=='doctor')return;
+ if(!confirm('Gộp các hồ sơ trùng email thành 1 (giữ họ tên/SĐT/khoa đăng ký ban đầu, giữ quyền đã duyệt cao nhất) và đăng ký tên duy nhất cho từng người?'))return;
+ $('#ap').innerHTML='<div class="card mut">Đang gộp...</div>';const out=[],bad=[];
+ try{let q=await fs.collection('users').get();const G={};
+  q.docs.forEach(d=>{const x={id:d.id,...d.data()},k=(x.email||'').trim().toLowerCase();if(k)(G[k]=G[k]||[]).push(x)});
+  const PR={nurse:3,guest:2,blocked:1,pending:0};
+  for(const em in G){const g=G[em].sort((a,b)=>(a.created||0)-(b.created||0));if(g.length<2)continue;
+   const reg=g[0],keep=g.find(x=>x.pw)||g.find(x=>x.role==='doctor')||reg;
+   const role=em===OWNER_EMAIL?'doctor':g.map(x=>x.role).sort((a,b)=>(PR[b]??-1)-(PR[a]??-1))[0];
+   await fsW('update','users/'+keep.id,{name:reg.name||keep.name,phone:reg.phone||keep.phone||'',dept:reg.dept||keep.dept||'',role});
+   for(const x of g)if(x.id!==keep.id){await fsW('del','users/'+x.id);await releaseName(x.name,x.id)}
+   out.push(`${em}: gộp ${g.length} hồ sơ thành 1 (tên "${reg.name}", vai trò ${ROLE[role]||role})`)}
+  q=await fs.collection('users').get();
+  const U=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.created||0)-(b.created||0));
+  for(const x of U){const k=nkey(x.name);if(!k)continue;const o=await restGet('names/'+k).catch(()=>null);
+   if(!o)await fsW('set','names/'+k,{uid:x.id,name:x.name,t:Date.now()});
+   else if(o.uid!==x.id){const o2=U.find(y=>y.id===o.uid);bad.push(`"${x.name}" (${x.email}) trùng tên với ${o2?o2.email:'một người khác'}`)}}
+ }catch(e){out.push('Lỗi: '+(e.code||e.message))}
+ $('#ap').innerHTML=`<div class="card" style="border-color:var(--ok)"><b style="color:var(--ok)">Kết quả gộp tài khoản</b>`+(out.map(t=>`<div class="mt">${esc(t)}</div>`).join('')||'<div class="mt">Không có hồ sơ trùng email</div>')+
+  (bad.length?`<div class="mt" style="color:var(--warn)">Tên bị trùng (chỉ 1 người giữ được tên, người còn lại vào Hồ sơ đổi tên):</div>`+bad.map(t=>`<div class="mt">${esc(t)}</div>`).join(''):'<div class="mt">Mọi tên đều duy nhất</div>')+
+  `<div class="mut" style="margin-top:6px">Lưu ý: tài khoản đăng nhập thừa (nếu có) vẫn nằm trong Firebase Console → Authentication, hãy xóa ở đó cho gọn.</div></div>`;
+ usBuild();usCount()}
 async function usCount(){try{const q=await fs.collection('users').where('role','==','pending').get();const b=$('#nb2');b.textContent=q.size;b.style.display=q.size?'':'none'}catch(e){}}
 async function usBuild(){if(!fbOK||user.role!=='doctor')return $('#us-t').textContent='Chỉ chủ hệ thống (sau khi cấu hình Firebase) mới xem được danh sách.';
  const q=await fs.collection('users').get(),ord={pending:0,doctor:1,nurse:2,guest:3,blocked:4},L=q.docs.sort((a,b)=>(ord[a.data().role]??9)-(ord[b.data().role]??9));
- L.forEach(d=>UM[d.id]=d.data());$('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>Email xác minh</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò / Trạng thái</th><th></th></tr></thead><tbody>'+L.map(d=>{const x=d.data();
+ const EC={};L.forEach(d=>{UM[d.id]=d.data();const e=(d.data().email||'').toLowerCase();EC[e]=(EC[e]||0)+1});$('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>Email xác minh</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò / Trạng thái</th><th></th></tr></thead><tbody>'+L.map(d=>{const x=d.data();
   if(d.id===user.uid)return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>✔</td><td></td><td></td><td></td><td><b>Chủ</b></td><td></td></tr>`;
-  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td>${stB(x.role)}<br><select id="r-${d.id}">${['pending','guest','nurse','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button> <button class="g" onclick="delUser('${d.id}')">Xóa</button></td></tr>`}).join('')+'</tbody></table>'}
+  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}${EC[(x.email||'').toLowerCase()]>1?' <span class="badge bad">trùng email</span>':''}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td>${stB(x.role)}<br><select id="r-${d.id}">${['pending','guest','nurse','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button> <button class="g" onclick="delUser('${d.id}')">Xóa</button></td></tr>`}).join('')+'</tbody></table>'}
 async function setRole(id){if(id===user.uid)return toast('Không thể đổi vai trò của chính mình');
  const v=$('#r-'+id).value,nm=(UM[id]||{}).name||id.slice(0,6);
  try{await fsW('update','users/'+id,{role:v});const sv=await roleSaved(id,v);uev(user.name+' đổi vai trò tài khoản '+id.slice(0,6)+' → '+ROLE[v]);
@@ -298,7 +324,9 @@ async function pfBuild(){if(!fbOK||!user.uid){$('#pf').textContent='Cần đăng
 async function pfPw(){const u=auth.currentUser,n1=$('#pw1').value;
  if(n1.length<6)return toast('Mật khẩu mới tối thiểu 6 ký tự');if(n1!==$('#pw2').value)return toast('Hai mật khẩu mới không khớp');
  try{await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,$('#pw0').value));await u.updatePassword(n1);uev(user.name+' đổi mật khẩu');toast('Đã đổi mật khẩu');['pw0','pw1','pw2'].forEach(i=>$('#'+i).value='')}catch(e){toast(vn(e))}}
-async function pfSave(){try{const n=$('#pf-n').value.trim()||user.name;await fs.doc('users/'+user.uid).update({name:n,phone:$('#pf-p').value.trim(),dept:$('#pf-d').value,prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}});
+async function pfSave(){try{const n=($('#pf-n').value.trim()||user.name).replace(/\s+/g,' ');
+ if(n!==user.name){const c=await claimName(n,user.uid);if(c==='taken')return toast('Tên này đã có người dùng, hãy chọn tên khác',5000);if(c!=='ok')return toast('Không kiểm tra được tên, thử lại sau',5000);releaseName(user.name,user.uid)}
+ await fs.doc('users/'+user.uid).update({name:n,phone:$('#pf-p').value.trim(),dept:$('#pf-d').value,prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}});
  user.name=n;$('#who').textContent=n+' · '+ROLE[user.role];toast('Đã lưu hồ sơ')}catch(e){toast('Không lưu được')}}
 function ev(text,type){const t=Date.now();EV.unshift({t,text,type:type||''});if(EV.length>400)EV.pop();if(!(/^(🔴|🟠|✔|💊)/.test(text)&&bridgeOn()))cSet('events/'+Math.floor(t/1000)+'_'+hh(text),{t,text,type:type||'',by:user.name})}
 function uev(text,type){ev(text,type);if(cloud())fs.doc(`users/${user.uid}/activity/${Date.now()}`).set({t:Date.now(),text}).catch(()=>{})}
