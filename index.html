@@ -96,7 +96,7 @@ canvas{width:100%;height:160px;display:block}
   <section id="p-patients"><h2>Danh sách bệnh nhân</h2><div class="card"><div class="row"><button onclick="addPt()">+ Thêm bệnh nhân</button></div><div id="pt-t"></div></div><div class="card" id="pt-d"></div></section>
   <section id="p-devices"><h2>Trạng thái thiết bị ESP32</h2><div class="card"><table><thead><tr><th>Node</th><th>Trạng thái</th><th>RSSI</th><th>Uptime</th><th>Reset</th><th>Pin</th><th>Cập nhật</th><th>Chu kỳ gửi (s)</th><th></th></tr></thead><tbody id="dv-t"></tbody></table></div></section>
   <section id="p-thresholds"><h2>Ngưỡng cảnh báo</h2><div class="card"><div class="grid" id="th-f"></div><div class="row"><button onclick="saveTH()">Lưu &amp; gửi xuống ESP32</button><button class="g" onclick="resetTH()">Khôi phục mặc định</button></div><div class="mut">Chỉ chủ hệ thống được chỉnh ngưỡng.</div></div></section>
-  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi chủ hệ thống duyệt (Khách chỉ xem, Y tá được điều khiển).</div></div></section>
+  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi bạn duyệt (Khách chỉ xem, Y tá được điều khiển). Từ chối = khóa (giữ hồ sơ để họ không đăng ký lại); Xóa = xóa hồ sơ khỏi hệ thống.</div></div></section>
   <section id="p-profile"><h2>Hồ sơ của tôi</h2><div class="card" id="pf"></div><div class="card"><b>Hoạt động gần đây của tôi</b><div class="ev" id="pf-a"></div></div></section>
   <section id="p-shift"><h2>Ca trực</h2><div class="card"><div class="row"><span id="sh-t" class="mut"></span><button class="g" onclick="newShift()">Bắt đầu ca mới</button><button onclick="exportShift()">⬇ Xuất tóm tắt (.txt)</button></div>
    <div class="grid" id="sh-k"></div><textarea id="sh-note" rows="3" style="width:100%" placeholder="Ghi chú bàn giao ca..."></textarea></div>
@@ -156,6 +156,16 @@ const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,j)=>setTimeout(()=>j(ne
 let fsWarned=false;function fsWarn(e){if(fsWarned||(e&&e.code==='permission-denied'))return;fsWarned=true;
  toast('Không kết nối được Firestore. Hãy tắt tiện ích chặn quảng cáo / Tracking Prevention cho trang này rồi tải lại (Ctrl+F5).',12000)}
 const hh=t=>{let h=5381;for(const c of t)h=((h<<5)+h+c.charCodeAt(0))>>>0;return h.toString(36)};
+// Ghi Firestore: thử SDK trong 6 giây; nếu kênh Write bị chặn (ERR_BLOCKED_BY_CLIENT) thì dùng REST làm dự phòng
+const fv=v=>v==null?{nullValue:null}:typeof v==='boolean'?{booleanValue:v}:typeof v==='number'?(Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v}):typeof v==='string'?{stringValue:v}:Array.isArray(v)?{arrayValue:{values:v.map(fv)}}:{mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,x])=>[k,fv(x)]))}};
+const fbody=o=>JSON.stringify({fields:Object.fromEntries(Object.entries(o).map(([k,x])=>[k,fv(x)]))});
+async function restW(op,path,data){const t=await auth.currentUser.getIdToken();
+ let u=`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/${path}`;const o={headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'}};
+ if(op==='del')o.method='DELETE';else{o.method='PATCH';o.body=fbody(data);if(op==='update')u+='?'+Object.keys(data).map(k=>'updateMask.fieldPaths='+encodeURIComponent(k)).join('&')}
+ const r=await fetch(u,o);if(!r.ok)throw new Error('REST '+r.status+' '+(await r.text()).slice(0,120))}
+async function fsW(op,path,data){const d=fs.doc(path);
+ try{await withTimeout(op==='set'?d.set(data):op==='update'?d.update(data):d.delete(),6000)}
+ catch(e){if(e.code==='permission-denied')throw e;await restW(op,path,data)}}
 const cloud=()=>fbOK&&!!user.uid&&can('ctl');
 function cSet(p,d){if(cloud()&&!p.includes('undefined'))fs.doc(p).set(d,{merge:true}).catch(()=>{})}
 function mode(m){lmode=m;['lu','lph','ldp','lp2'].forEach(i=>$('#'+i).style.display=m==='up'?'':'none');$('#lb').textContent=m==='up'?'Tạo tài khoản':'Đăng nhập';if(fbOK)$('#le').textContent=''}
@@ -171,8 +181,8 @@ async function submitAuth(){
    const prof={name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,prefs:{snd:true,aol:true}};
    notifyOwner(c.user.uid,prof);                     // báo chủ ngay, không chờ Firestore
    try{await c.user.sendEmailVerification()}catch(e){}  // gửi email xác minh ngay
-   try{await withTimeout(fs.doc('users/'+c.user.uid).set(prof),10000)}
-   catch(e){toast('Đã tạo tài khoản nhưng chưa lưu được hồ sơ: trình duyệt đang chặn Firestore. Hãy tắt tiện ích chặn quảng cáo cho trang này rồi đăng nhập lại.',12000)}
+   try{await fsW('set','users/'+c.user.uid,prof)}
+   catch(e){toast('Đã tạo tài khoản nhưng chưa lưu được hồ sơ ('+(e.code||e.message)+'). Hãy tắt tiện ích chặn quảng cáo cho trang này rồi đăng nhập lại.',12000)}
    registering=false;route(c.user)}
   else await auth.signInWithEmailAndPassword(em,pw)}catch(e){registering=false;$('#le').textContent=vn(e)}}
 async function googleLogin(){if(!fbOK)return;const p=new firebase.auth.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
@@ -190,7 +200,7 @@ if(fbOK)auth.onAuthStateChanged(u=>{if(!u||registering)return;route(u)});
 async function route(u){let x=null;
  try{const r=fs.doc('users/'+u.uid),d=await withTimeout(r.get(),8000);
   if(d.exists){x=d.data();r.update({lastLogin:Date.now(),verified:u.emailVerified}).catch(()=>{})}
-  else{x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};notifyOwner(u.uid,x);await withTimeout(r.set(x),10000)}}catch(e){fsWarn(e)}
+  else{x={name:u.displayName||u.email,email:u.email,phone:'',dept:'',role:'pending',created:Date.now(),lastLogin:Date.now(),verified:u.emailVerified,prefs:{snd:true,aol:true}};notifyOwner(u.uid,x);await fsW('set','users/'+u.uid,x)}}catch(e){fsWarn(e)}
  if(!x)x={name:u.email,role:'pending'};
  const isOwner=u.emailVerified&&(u.email||'').toLowerCase()===OWNER_EMAIL;
  if(isOwner&&x.role!=='doctor'){x.role='doctor';fs.doc('users/'+u.uid).update({role:'doctor'}).catch(()=>{})}
@@ -241,16 +251,18 @@ const AP=new URLSearchParams(location.search).get('duyet');
 async function apCard(){if(!AP||user.role!=='doctor')return;go('users');
  try{const d=await fs.doc('users/'+AP).get();if(!d.exists||d.data().role!=='pending')return $('#ap').innerHTML='<div class="card mut">Yêu cầu này đã được xử lý hoặc không còn tồn tại.</div>';const x=d.data();
   $('#ap').innerHTML=`<div class="card al"><b>Yêu cầu đăng ký mới</b><div class="mt">Họ tên<b>${esc(x.name)}</b></div><div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Khoa<b>${esc(x.dept)}</b></div><div class="mt">SĐT<b>${esc(x.phone)}</b></div><div class="mt">Email đã xác minh<b>${x.verified?'Có':'Chưa'}</b></div>
-  <div class="row" style="margin-top:10px"><button onclick="apDo('guest')">Chấp nhận: Khách (chỉ xem)</button><button onclick="apDo('nurse')">Chấp nhận: Y tá</button><button class="g" onclick="apDo('blocked')">Từ chối</button></div></div>`}catch(e){}}
-async function apDo(r){try{await fs.doc('users/'+AP).update({role:r});uev(user.name+' xử lý yêu cầu đăng ký '+AP.slice(0,6)+' → '+ROLE[r]);toast('Đã xử lý');$('#ap').innerHTML='';history.replaceState(null,'',location.pathname);usBuild();usCount()}catch(e){toast('Không đủ quyền')}}
+  <div class="row" style="margin-top:10px"><button onclick="apDo('guest')">Chấp nhận: Khách (chỉ xem)</button><button onclick="apDo('nurse')">Chấp nhận: Y tá</button><button class="g" onclick="apDo('blocked')">Từ chối (khóa)</button><button class="g" onclick="delUser(AP)">Xóa hồ sơ</button></div></div>`}catch(e){}}
+async function apDo(r){try{await fsW('update','users/'+AP,{role:r});uev(user.name+' xử lý yêu cầu đăng ký '+AP.slice(0,6)+' → '+ROLE[r]);toast('Đã xử lý');$('#ap').innerHTML='';history.replaceState(null,'',location.pathname);usBuild();usCount()}catch(e){toast('Không đủ quyền')}}
+async function delUser(id){if(!confirm('Xóa hồ sơ tài khoản này? (Tài khoản đăng nhập vẫn còn trong Firebase Authentication; nếu muốn giải phóng email, hãy xóa thêm ở Firebase Console → Authentication.)'))return;
+ try{await fsW('del','users/'+id);uev(user.name+' xóa hồ sơ tài khoản '+id.slice(0,6));toast('Đã xóa hồ sơ');if(id===AP){$('#ap').innerHTML='';history.replaceState(null,'',location.pathname)}usBuild();usCount()}catch(e){toast('Không xóa được: '+(e.code||e.message))}}
 async function usCount(){try{const q=await fs.collection('users').where('role','==','pending').get();const b=$('#nb2');b.textContent=q.size;b.style.display=q.size?'':'none'}catch(e){}}
 async function usBuild(){if(!fbOK||user.role!=='doctor')return $('#us-t').textContent='Chỉ chủ hệ thống (sau khi cấu hình Firebase) mới xem được danh sách.';
  const q=await fs.collection('users').get(),ord={pending:0,doctor:1,nurse:2,guest:3,blocked:4},L=q.docs.sort((a,b)=>(ord[a.data().role]??9)-(ord[b.data().role]??9));
  $('#us-t').innerHTML='<table><thead><tr><th>Tên</th><th>Email</th><th>Email xác minh</th><th>SĐT</th><th>Khoa</th><th>Đăng nhập gần nhất</th><th>Vai trò</th><th></th></tr></thead><tbody>'+L.map(d=>{const x=d.data();
   if(d.id===user.uid)return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>✔</td><td></td><td></td><td></td><td><b>Chủ</b></td><td></td></tr>`;
-  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td><select id="r-${d.id}">${['pending','guest','nurse','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button></td></tr>`}).join('')+'</tbody></table>'}
+  return`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${x.verified?'✔':'—'}</td><td>${esc(x.phone)}</td><td>${esc(x.dept)}</td><td>${x.lastLogin?fT(x.lastLogin):'--'}</td><td><select id="r-${d.id}">${['pending','guest','nurse','blocked'].map(r=>`<option value="${r}" ${x.role===r?'selected':''}>${ROLE[r]}</option>`).join('')}</select></td><td><button onclick="setRole('${d.id}')">Lưu</button> <button class="g" onclick="delUser('${d.id}')">Xóa</button></td></tr>`}).join('')+'</tbody></table>'}
 async function setRole(id){if(id===user.uid)return toast('Không thể đổi vai trò của chính mình');
- try{await fs.doc('users/'+id).update({role:$('#r-'+id).value});uev(user.name+' đổi vai trò tài khoản '+id.slice(0,6)+' → '+ROLE[$('#r-'+id).value]);toast('Đã cập nhật (người đó cần đăng nhập lại)');usCount()}catch(e){toast('Không đủ quyền')}}
+ try{await fsW('update','users/'+id,{role:$('#r-'+id).value});uev(user.name+' đổi vai trò tài khoản '+id.slice(0,6)+' → '+ROLE[$('#r-'+id).value]);toast('Đã cập nhật (người đó cần đăng nhập lại)');usCount()}catch(e){toast('Không đủ quyền')}}
 async function pfBuild(){if(!fbOK||!user.uid){$('#pf').textContent='Cần đăng nhập bằng tài khoản thật để xem hồ sơ.';return $('#pf-a').innerHTML=''}
  const d=await fs.doc('users/'+user.uid).get(),x=d.data()||{};
  $('#pf').innerHTML=`<div class="mt">Email<b>${esc(x.email)}</b></div><div class="mt">Vai trò<b>${ROLE[x.role]||''}</b></div><div class="mt">Tạo lúc<b>${x.created?fT(x.created):'--'}</b></div>
