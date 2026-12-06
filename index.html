@@ -132,7 +132,7 @@ const fT=t=>new Date(t).toLocaleString('vi-VN');
 const fUp=s=>s==null?'--':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m';
 // ---------- tài khoản (Firebase Authentication + Firestore) ----------
 // DÁN CẤU HÌNH FIREBASE CỦA BẠN VÀO ĐÂY (Project settings → Your apps → Web app)
-const FB={apiKey:'DAN_API_KEY_VAO_DAY',authDomain:'DAN_PROJECT.firebaseapp.com',projectId:'DAN_PROJECT_ID',appId:'DAN_APP_ID'};
+const FB={apiKey:'AIzaSyAxLuq-hECiLjZXzhMzyYNzNMX-Sq3wX_0',authDomain:'add-project-73ada.firebaseapp.com',projectId:'add-project-73ada',appId:'1:991522573766:web:2ba0e0ba44b337958036c7'};
 const fbOK=!FB.apiKey.startsWith('DAN_');let auth,fs,lmode='in',synced=false,seeded=false;
 const DEPTS=['Nội trú','Cấp cứu','Dược','Hành chính','Khác'];
 if(fbOK){firebase.initializeApp(FB);auth=firebase.auth();fs=firebase.firestore()}else $('#le').textContent='Chưa cấu hình Firebase: tạo/đăng nhập tài khoản và lưu dữ liệu chưa hoạt động.';
