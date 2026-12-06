@@ -95,7 +95,7 @@ canvas{width:100%;height:160px;display:block}
   <section id="p-patients"><h2>Danh sách bệnh nhân</h2><div class="card"><div class="row"><button onclick="addPt()">+ Thêm bệnh nhân</button></div><div id="pt-t"></div></div><div class="card" id="pt-d"></div></section>
   <section id="p-devices"><h2>Trạng thái thiết bị ESP32</h2><div class="card"><table><thead><tr><th>Node</th><th>Trạng thái</th><th>RSSI</th><th>Uptime</th><th>Reset</th><th>Pin</th><th>Cập nhật</th><th>Chu kỳ gửi (s)</th><th></th></tr></thead><tbody id="dv-t"></tbody></table></div></section>
   <section id="p-thresholds"><h2>Ngưỡng cảnh báo</h2><div class="card"><div class="grid" id="th-f"></div><div class="row"><button onclick="saveTH()">Lưu &amp; gửi xuống ESP32</button><button class="g" onclick="resetTH()">Khôi phục mặc định</button></div><div class="mut">Chỉ chủ hệ thống được chỉnh ngưỡng.</div></div></section>
-  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button><button class="g" onclick="tidyUsers()">🧹 Gộp tài khoản trùng email &amp; đăng ký tên duy nhất</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi bạn duyệt (Khách chỉ xem, Y tá được điều khiển). Từ chối = khóa (giữ hồ sơ để họ không đăng ký lại); Xóa = xóa hồ sơ khỏi hệ thống.</div></div></section>
+  <section id="p-users"><h2>Quản lý tài khoản</h2><div class="row"><button class="g" onclick="testMail()">✉ Kiểm tra Firestore &amp; gửi email thử</button><button class="g" onclick="tidyUsers()">🧹 Gộp tài khoản trùng email &amp; đăng ký tên duy nhất</button><button class="g" style="border:1px solid var(--bad)" onclick="purgeData()">🗑 Xóa toàn bộ số đo, cảnh báo, sự kiện</button></div><div id="ap"></div><div class="card"><div id="us-t"></div><div class="mut" style="margin-top:8px">Tài khoản mới ở trạng thái Chờ duyệt cho tới khi bạn duyệt (Khách chỉ xem, Y tá được điều khiển). Từ chối = khóa (giữ hồ sơ để họ không đăng ký lại); Xóa = xóa hồ sơ khỏi hệ thống.</div></div></section>
   <section id="p-profile"><h2>Hồ sơ của tôi</h2><div class="card" id="pf"></div><div class="card"><b>Hoạt động gần đây của tôi</b><div class="ev" id="pf-a"></div></div></section>
   <section id="p-shift"><h2>Ca trực</h2><div class="card"><div class="row"><span id="sh-t" class="mut"></span><button class="g" onclick="newShift()">Bắt đầu ca mới</button><button onclick="exportShift()">⬇ Xuất tóm tắt (.txt)</button></div>
    <div class="grid" id="sh-k"></div><textarea id="sh-note" rows="3" style="width:100%" placeholder="Ghi chú bàn giao ca..."></textarea></div>
@@ -303,6 +303,23 @@ async function tidyUsers(){if(!fbOK||user.role!=='doctor')return;
   (bad.length?`<div class="mt" style="color:var(--warn)">Tên bị trùng (chỉ 1 người giữ được tên, người còn lại vào Hồ sơ đổi tên):</div>`+bad.map(t=>`<div class="mt">${esc(t)}</div>`).join(''):'<div class="mt">Mọi tên đều duy nhất</div>')+
   `<div class="mut" style="margin-top:6px">Lưu ý: tài khoản đăng nhập thừa (nếu có) vẫn nằm trong Firebase Console → Authentication, hãy xóa ở đó cho gọn.</div></div>`;
  usBuild();usCount()}
+// Xóa toàn bộ dữ liệu lịch sử: Firestore (readings, alerts, events) + bộ nhớ trang + localStorage. Không đụng users, names, ngưỡng, bệnh nhân.
+async function delColl(path,label,prog){let n=0;
+ for(let it=0;it<500;it++){const q=await withTimeout(fs.collection(path).limit(400).get(),15000);if(q.empty)break;
+  try{const b=fs.batch();q.docs.forEach(d=>b.delete(d.ref));await withTimeout(b.commit(),10000)}
+  catch(e){if(e.code==='permission-denied')throw e;const D=q.docs.map(d=>d.ref.path);for(let i=0;i<D.length;i+=20)await Promise.all(D.slice(i,i+20).map(x=>restW('del',x)))}
+  n+=q.size;prog('Đang xóa '+label+': '+n+' tài liệu...')}
+ return n}
+async function purgeData(){if(!fbOK||user.role!=='doctor')return;
+ if(prompt('XÓA TOÀN BỘ số đo, cảnh báo và sự kiện (trên web và trong Firebase). Không khôi phục được.\nGõ XOA để xác nhận:')!=='XOA')return toast('Đã hủy, không xóa gì');
+ const box=$('#ap'),prog=t=>box.innerHTML='<div class="card mut">'+esc(t)+'</div>',out=[];
+ try{for(const id of IDS)out.push('Số đo '+N[id].n+': '+await delColl('readings/'+id+'/min','số đo '+N[id].n,prog));
+  out.push('Cảnh báo: '+await delColl('alerts','cảnh báo',prog));out.push('Sự kiện: '+await delColl('events','sự kiện',prog));
+  IDS.forEach(i=>Hist[i]={});for(const k in AG)delete AG[k];ALERTS=[];EV=[];for(const k in ACT)delete ACT[k];HC={};
+  ['hHist','hAL','hEV'].forEach(k=>localStorage.removeItem(k));ver++;
+  uev(user.name+' đã xóa toàn bộ dữ liệu số đo, cảnh báo, sự kiện');
+  box.innerHTML='<div class="card" style="border-color:var(--ok)"><b style="color:var(--ok)">✔ Đã xóa dữ liệu</b>'+out.map(t=>'<div class="mt">'+esc(t)+' tài liệu</div>').join('')+'<div class="mut" style="margin-top:6px">Các trang khác đang mở hãy nhấn Ctrl+F5 để làm sạch bộ nhớ của chúng. Tài khoản, ngưỡng, bệnh nhân được giữ nguyên.</div></div>';render()}
+ catch(e){box.innerHTML='<div class="card al"><b>Xóa chưa xong</b><div class="mt">Lỗi<b>'+esc(e.code||e.message)+'</b></div><div class="mut" style="margin-top:6px">Nếu là permission-denied: dán Rules mới (cho phép chủ xóa) vào Firebase rồi thử lại.</div></div>'}}
 async function usCount(){try{const q=await fs.collection('users').where('role','==','pending').get();const b=$('#nb2');b.textContent=q.size;b.style.display=q.size?'':'none'}catch(e){}}
 async function usBuild(){if(!fbOK||user.role!=='doctor')return $('#us-t').textContent='Chỉ chủ hệ thống (sau khi cấu hình Firebase) mới xem được danh sách.';
  const q=await fs.collection('users').get(),ord={pending:0,doctor:1,nurse:2,guest:3,blocked:4},L=q.docs.sort((a,b)=>(ord[a.data().role]??9)-(ord[b.data().role]??9));
