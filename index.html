@@ -140,8 +140,8 @@ const DEPTS=['Nội trú','Cấp cứu','Dược','Hành chính','Khác'];
 const OWNER_EMAIL='taiphamhuy115@gmail.com';   // chủ hệ thống: duy nhất, có toàn quyền (Rules cũng kiểm email này)
 const EJ={service:'service_q77et4z',template:'template_jrjjpms',key:'y6kNtqRoxy9DHsei4'}; // EmailJS: gửi email báo chủ khi có người đăng ký
 async function notifyOwner(uid,x){if(EJ.key.startsWith('DAN_')||(x.email||'').toLowerCase()===OWNER_EMAIL)return;
- try{await fetch('https://api.emailjs.com/api/v1.0/email/send',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({service_id:EJ.service,template_id:EJ.template,user_id:EJ.key,template_params:{name:x.name,email:x.email,phone:x.phone||'—',dept:x.dept||'—',link:location.origin+location.pathname+'?duyet='+uid}})})}catch(e){}}
+ try{const rs=await fetch('https://api.emailjs.com/api/v1.0/email/send',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({service_id:EJ.service,template_id:EJ.template,user_id:EJ.key,template_params:{name:x.name,email:x.email,phone:x.phone||'—',dept:x.dept||'—',link:location.origin+location.pathname+'?duyet='+uid}})});if(!rs.ok)console.warn('EmailJS lỗi',rs.status,await rs.text())}catch(e){console.warn('EmailJS lỗi mạng',e)}}
 if(fbOK){firebase.initializeApp(FB);auth=firebase.auth();fs=firebase.firestore()}else $('#le').textContent='Chưa cấu hình Firebase: tạo/đăng nhập tài khoản và lưu dữ liệu chưa hoạt động.';
 if(fbOK)$('#try').style.display='none';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -149,7 +149,7 @@ const hh=t=>{let h=5381;for(const c of t)h=((h<<5)+h+c.charCodeAt(0))>>>0;return
 const cloud=()=>fbOK&&!!user.uid&&can('ctl');
 function cSet(p,d){if(cloud()&&!p.includes('undefined'))fs.doc(p).set(d,{merge:true}).catch(()=>{})}
 function mode(m){lmode=m;['lu','lph','ldp','lp2'].forEach(i=>$('#'+i).style.display=m==='up'?'':'none');$('#lb').textContent=m==='up'?'Tạo tài khoản':'Đăng nhập';if(fbOK)$('#le').textContent=''}
-const vn=e=>({'auth/invalid-credential':'Sai email hoặc mật khẩu','auth/email-already-in-use':'Email đã được dùng','auth/weak-password':'Mật khẩu tối thiểu 6 ký tự','auth/invalid-email':'Email không hợp lệ','auth/user-not-found':'Không có tài khoản với email này','auth/too-many-requests':'Thử quá nhiều lần, hãy đợi một lúc','auth/popup-closed-by-user':'Bạn đã đóng cửa sổ đăng nhập','auth/requires-recent-login':'Hãy đăng nhập lại rồi thử lại'}[e.code]||e.message);
+const vn=e=>({'auth/invalid-credential':'Sai email hoặc mật khẩu','auth/email-already-in-use':'Email đã được dùng','auth/weak-password':'Mật khẩu tối thiểu 6 ký tự','auth/invalid-email':'Email không hợp lệ','auth/user-not-found':'Không có tài khoản với email này','auth/too-many-requests':'Thử quá nhiều lần, hãy đợi một lúc','auth/popup-closed-by-user':'Bạn đã đóng cửa sổ đăng nhập','auth/requires-recent-login':'Hãy đăng nhập lại rồi thử lại','auth/unauthorized-domain':'Tên miền này chưa được thêm vào Firebase (Authentication → Settings → Authorized domains)','auth/operation-not-allowed':'Chưa bật phương thức đăng nhập này trong Firebase (Authentication → Sign-in method)','auth/popup-blocked':'Trình duyệt đã chặn cửa sổ bật lên','auth/cancelled-popup-request':'Đã hủy, hãy bấm lại','auth/network-request-failed':'Lỗi mạng, hãy thử lại','auth/internal-error':'Lỗi nội bộ của Firebase, hãy tải lại trang'}[e.code]||e.message);
 if(!fbOK)$('#gb').style.display='none';
 let registering=false;
 async function submitAuth(){
@@ -161,7 +161,14 @@ async function submitAuth(){
    await fs.doc('users/'+c.user.uid).set({name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value,role:'pending',created:Date.now(),lastLogin:Date.now(),verified:false,prefs:{snd:true,aol:true}});
    notifyOwner(c.user.uid,{name:n,email:em,phone:$('#lph').value.trim(),dept:$('#ldp').value});try{await c.user.sendEmailVerification()}catch(e){}registering=false;route(c.user)}
   else await auth.signInWithEmailAndPassword(em,pw)}catch(e){registering=false;$('#le').textContent=vn(e)}}
-async function googleLogin(){if(!fbOK)return;try{await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())}catch(e){$('#le').textContent=vn(e)}}
+async function googleLogin(){if(!fbOK)return;const p=new firebase.auth.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
+ $('#le').textContent='Đang mở cửa sổ Google...';
+ try{await auth.signInWithPopup(p);$('#le').textContent=''}
+ catch(e){const c=e.code||'';
+  if(c==='auth/popup-blocked'||c==='auth/operation-not-supported-in-this-environment'){$('#le').textContent='Cửa sổ bật lên bị chặn, đang chuyển sang trang đăng nhập Google...';
+   try{await auth.signInWithRedirect(p)}catch(e2){$('#le').textContent=vn(e2)+' ['+(e2.code||'')+']'}}
+  else $('#le').textContent=vn(e)+' ['+c+']'}}
+if(fbOK)auth.getRedirectResult().catch(e=>{$('#le').textContent=vn(e)+' ['+(e.code||'')+']'});
 async function resetPw(){if(!fbOK)return;const em=$('#lm').value.trim();if(!em)return $('#le').textContent='Nhập email rồi bấm lại "Quên mật khẩu?"';
  try{await auth.sendPasswordResetEmail(em);$('#le').textContent='Đã gửi email đặt lại mật khẩu (kiểm tra cả hộp thư rác)'}catch(e){$('#le').textContent=vn(e)}}
 if(fbOK)auth.onAuthStateChanged(u=>{if(!u||registering)return;route(u)});
