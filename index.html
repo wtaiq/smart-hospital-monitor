@@ -134,7 +134,7 @@ const fT=t=>new Date(t).toLocaleString('vi-VN');
 const fUp=s=>s==null?'--':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m';
 // ---------- tài khoản (Firebase Authentication + Firestore) ----------
 // DÁN CẤU HÌNH FIREBASE CỦA BẠN VÀO ĐÂY (Project settings → Your apps → Web app)
- const FB={apiKey:'AIzaSyAxLuq-hECiLjZXzhMzyYNzNMX-Sq3wX_0',authDomain:'add-project-73ada.firebaseapp.com',projectId:'add-project-73ada',appId:'1:991522573766:web:2ba0e0ba44b337958036c7'};
+const FB={apiKey:'AIzaSyAxLuq-hECiLjZXzhMzyYNzNMX-Sq3wX_0',authDomain:'add-project-73ada.firebaseapp.com',projectId:'add-project-73ada',appId:'1:991522573766:web:2ba0e0ba44b337958036c7'};
 const fbOK=!FB.apiKey.startsWith('DAN_');let auth,fs,lmode='in',synced=false,seeded=false;
 const DEPTS=['Nội trú','Cấp cứu','Dược','Hành chính','Khác'];
 const OWNER_EMAIL='taiphamhuy115@gmail.com';   // chủ hệ thống: duy nhất, có toàn quyền (Rules cũng kiểm email này)
