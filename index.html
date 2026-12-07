@@ -12,7 +12,7 @@
 :root{--bg:#0a1517;--card:#112126;--bd:#1f3a41;--tx:#e4f1f3;--mut:#80a0a8;--pri:#14b8a6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
 @media(prefers-color-scheme:light){:root{--bg:#eef6f7;--card:#fff;--bd:#d3e4e7;--tx:#10262b;--mut:#5f7d85}}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);display:flex;min-height:100vh}
-aside{width:224px;background:var(--card);border-right:1px solid var(--bd);padding:14px 10px;position:sticky;top:0;height:100vh;overflow:auto;flex-shrink:0}
+aside{width:228px;background:var(--card);border-right:1px solid var(--bd);padding:14px 10px;position:sticky;top:0;height:100vh;overflow:auto;flex-shrink:0}
 aside h1{font-size:15px;margin:0 6px 12px}aside small{display:block;color:var(--mut);font-weight:400;font-size:11px}
 .sec{font-size:11px;color:var(--mut);margin:12px 8px 4px;text-transform:uppercase}
 .nav{display:flex;justify-content:space-between;padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px}
@@ -40,6 +40,8 @@ canvas{width:100%;height:175px;display:block;cursor:crosshair}
 #login,#gate{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:50}#gate{display:none;z-index:55}#login .card,#gate .card{width:340px}#login input,#login select{width:100%;margin-bottom:8px}
 #toast{position:fixed;bottom:16px;right:16px;background:var(--bad);color:#fff;padding:10px 14px;border-radius:8px;display:none;z-index:60}
 .ro{opacity:.45;pointer-events:none}
+.online-list{padding:4px 10px;font-size:12px;color:var(--mut);line-height:1.5}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:5px}
 @media(max-width:760px){body{flex-direction:column}aside{width:100%;height:auto;position:static}}
 </style>
 </head>
@@ -72,18 +74,22 @@ canvas{width:100%;height:175px;display:block;cursor:crosshair}
  <div class="mut" style="padding:0 10px" id="who">--</div>
  <div class="nav" data-p="profile">👤 Hồ sơ của tôi</div>
  <div class="nav" onclick="logout()">⎋ Đăng xuất</div>
+ <div class="sec">Đang trực tuyến (<span id="on-cnt">1</span>)</div>
+ <div class="online-list" id="on-list"></div>
 </aside>
 
 <div class="wrap">
  <div class="top">
-  <input id="url" value="wss://broker.emqx.io:8084/mqtt" style="width:190px" title="Broker WebSocket URL">
-  <input id="pre" style="width:110px" title="Topic Prefix">
-  <input id="muser" placeholder="MQTT User" style="width:95px" title="Tùy chọn: Username Broker">
-  <input id="mpass" type="password" placeholder="MQTT Pass" style="width:95px" title="Tùy chọn: Password Broker">
+  <input id="url" value="wss://broker.emqx.io:8084/mqtt" style="width:185px" title="Broker WebSocket URL">
+  <input id="pre" style="width:105px" title="Topic Prefix">
+  <input id="muser" placeholder="MQTT User" style="width:90px" title="Tùy chọn: Username Broker">
+  <input id="mpass" type="password" placeholder="MQTT Pass" style="width:90px" title="Tùy chọn: Password Broker">
   <button id="conn">Kết nối</button><button class="g" id="demo">Chạy demo</button>
   <label class="mut"><input type="checkbox" id="snd" checked onchange="savePrefs()"> Còi</label>
   <label class="mut"><input type="checkbox" id="aol" checked onchange="savePrefs()"> Tự đăng xuất 15’</label>
-  <span class="sp"></span><span id="st" class="badge">Chưa kết nối</span>
+  <span class="sp"></span>
+  <span id="wr-badge" class="badge" title="Chỉ 1 máy ghi chính đẩy số đo lên Firestore để tránh trùng lặp">Chế độ xem</span>
+  <span id="st" class="badge">Chưa kết nối</span>
  </div>
  <main>
   <section id="p-overview" class="on"><h2>Tổng quan</h2><div id="banner"></div><div class="grid" id="ov-k"></div><div class="grid" id="ov-n"></div>
@@ -128,6 +134,7 @@ const IDS=Object.keys(N),ROLE={doctor:'Chủ',nurse:'Y tá',guest:'Khách',pendi
 const S={},seen={},stat={},CFG={},ACT={};let ALERTS=ls('hAL',[]),EV=ls('hEV',[]),Hist=ls('hHist',{}),PT=ls('hPT',[
  {docId:'seed0',name:'Nguyễn Văn A',bed:'101-A',dev:['vitals','fall']},{docId:'seed1',name:'Trần Thị B',bed:'102-B',dev:['vitals']},{docId:'seed2',name:'Lê Văn C',bed:'103-A',dev:['fall','room']}]);
 let shiftStart=ls('hSh',Date.now()),client,demo=null,user={name:'',role:'guest'},page='overview',ver=0,shown=-1,sel=0,lastTaken=null,snoozeUntil=0;
+const TAB_ID=Math.random().toString(36).slice(2,8);
 IDS.forEach(i=>{Hist[i]=Hist[i]||{};CFG[i]=2});
 $('#pre').value=localStorage.hpre||'hosp-'+Math.random().toString(36).slice(2,7);
 $('#muser').value=localStorage.hmuser||'';
@@ -249,12 +256,64 @@ setInterval(()=>{if(!fbOK||!user.uid||!$('#aol').checked)return;const i=Date.now
 function enter(u){user=u;$('#login').style.display='none';$('#who').textContent=u.name+' · '+ROLE[u.role];
  $('#nv-users').style.display=u.role==='doctor'?'':'none';
  $$('.btns button').forEach(b=>b.classList.toggle('ro',!can('ctl')));
- // Khóa trực quan các nút chỉ dành cho Chủ hoặc Y tá
  ['#btn-add-pt','#btn-new-sh'].forEach(s=>{const e=$(s);if(e)e.disabled=!can('ctl')});
  ['#btn-th-save','#btn-th-reset'].forEach(s=>{const e=$(s);if(e)e.disabled=!can('cfg')});
- uev('Đăng nhập: '+u.name+' ('+ROLE[u.role]+')');startSync();go('overview');if(u.role==='doctor'){usCount();apCard()}}
-function logout(){if(fbOK)auth.signOut().then(()=>location.reload());else location.reload()}
+ uev('Đăng nhập: '+u.name+' ('+ROLE[u.role]+')');startSync();renderPresence();go('overview');if(u.role==='doctor'){usCount();apCard()}}
+async function logout(){
+ if(fbOK&&user.uid){try{await fs.doc('config/presence').update({[user.uid+'_'+TAB_ID]:firebase.firestore.FieldValue.delete()})}catch(e){}
+  if(writerInfo.tab===TAB_ID)try{await fs.doc('config/writer').set({uid:'',tab:'',name:'',at:0})}catch(e){}
+  auth.signOut().then(()=>location.reload())}
+ else location.reload()
+}
 function savePrefs(){if(fbOK&&user.uid)fs.doc('users/'+user.uid).update({prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}}).catch(()=>{})}
+
+// ---------- chống xung đột 4 người dùng: Bầu máy ghi chính & Danh sách trực tuyến ----------
+let writerInfo={uid:'',tab:'',name:'',at:0},presenceMap={};
+const isWriter=()=>cloud()&&!bridgeOn()&&((writerInfo.uid===user.uid&&writerInfo.tab===TAB_ID)||Date.now()-(writerInfo.at||0)>25000);
+
+function updateWriterUI(){
+ const b=$('#wr-badge');if(!b)return;
+ if(!fbOK||!user.uid){b.textContent='Chế độ cục bộ';b.className='badge';return}
+ if(bridgeOn()){b.textContent='Cầu nối 24/7 ghi';b.className='badge ok';return}
+ if(!can('ctl')){b.textContent='Khách (chỉ xem)';b.className='badge';return}
+ if(writerInfo.uid===user.uid&&writerInfo.tab===TAB_ID){b.textContent='✍️ Máy ghi chính';b.className='badge ok'}
+ else if(writerInfo.name&&Date.now()-(writerInfo.at||0)<=25000){b.textContent='👁 Đồng bộ qua '+writerInfo.name;b.className='badge warn'}
+ else{b.textContent='Đang nhận quyền ghi...';b.className='badge'}
+}
+
+function claimWriter(){
+ if(!cloud()||bridgeOn())return updateWriterUI();
+ if(!writerInfo.uid||Date.now()-(writerInfo.at||0)>25000||(writerInfo.uid===user.uid&&writerInfo.tab===TAB_ID)){
+  writerInfo={uid:user.uid,tab:TAB_ID,name:user.name,at:Date.now()};
+  fs.doc('config/writer').set(writerInfo).catch(()=>{});
+ }
+ updateWriterUI();
+}
+
+function beatPresence(){
+ if(!fbOK||!user.uid)return;
+ const key=user.uid+'_'+TAB_ID;
+ const entry={uid:user.uid,tab:TAB_ID,name:user.name,role:user.role,at:Date.now()};
+ presenceMap[key]=entry;
+ fs.doc('config/presence').set({[key]:entry},{merge:true}).catch(()=>{});
+ renderPresence();
+}
+
+function renderPresence(){
+ const now=Date.now(),active=[];
+ if(fbOK&&user.uid){
+  Object.values(presenceMap).forEach(p=>{if(p&&now-(p.at||0)<35000)active.push(p)});
+ }
+ if(!active.length)active.push({uid:user.uid||'local',tab:TAB_ID,name:user.name||'Bạn',role:user.role});
+ $('#on-cnt').textContent=active.length;
+ $('#on-list').innerHTML=active.map(p=>{
+  const isW=!bridgeOn()&&writerInfo.uid===p.uid&&writerInfo.tab===p.tab&&now-(writerInfo.at||0)<=25000;
+  return `<div><span class="dot"></span><b>${esc(p.name)}</b> <span style="font-size:11px">(${ROLE[p.role]||''})</span>${isW?' ✍️':''}</div>`;
+ }).join('');
+ updateWriterUI();
+}
+
+setInterval(()=>{claimWriter();beatPresence()},10000);
 
 // ---------- đồng bộ dữ liệu dùng chung lên Firestore ----------
 function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
@@ -267,15 +326,27 @@ function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
  fs.collection('patients').onSnapshot(q=>{if(q.empty&&can('ctl')&&!seeded){seeded=true;PT.forEach((p,i)=>cSet('patients/seed'+i,p))}
   else if(!q.empty){PT=q.docs.map(d=>({...d.data(),docId:d.id}));if(page==='patients')ptT()}},fsWarn);
  fs.doc('config/thresholds').onSnapshot(d=>{if(d.exists){TH=Object.assign({},TH0,d.data());if(page==='thresholds')thBuild()}},fsWarn);
- fs.doc('config/bridge').onSnapshot(d=>{bridgeAt=d.exists?(d.data().lastSeen||0):0},fsWarn);
- fs.doc('config/shift').onSnapshot(d=>{if(d.exists){const x=d.data();if(x.start)shiftStart=x.start;if(x.note!=null&&document.activeElement!==$('#sh-note'))$('#sh-note').value=x.note}},fsWarn)}
+ fs.doc('config/devices').onSnapshot(d=>{if(d.exists){Object.assign(CFG,d.data());if(page==='devices')dvBuild()}},fsWarn);
+ fs.doc('config/writer').onSnapshot(d=>{if(d.exists){writerInfo=d.data();renderPresence()}},fsWarn);
+ fs.doc('config/presence').onSnapshot(d=>{if(d.exists){presenceMap=d.data()||{};renderPresence()}},fsWarn);
+ fs.doc('config/bridge').onSnapshot(d=>{bridgeAt=d.exists?(d.data().lastSeen||0):0;renderPresence()},fsWarn);
+ fs.doc('config/shift').onSnapshot(d=>{if(d.exists){const x=d.data();if(x.start)shiftStart=x.start;if(x.note!=null&&document.activeElement!==$('#sh-note'))$('#sh-note').value=x.note}},fsWarn);
+ claimWriter();beatPresence();
+}
 
 const AG={};
 function agg(id,j){const m=Math.floor(Date.now()/60000);let a=AG[id];if(a&&a.m!==m){flushAg(id);a=null}if(!a)a=AG[id]={m,k:{}};
  for(const k in j){const v=j[k];if(typeof v!=='number'||k==='up'||k==='rst')continue;const x=a.k[k]=a.k[k]||{s:0,mn:1e9,mx:-1e9,n:0};x.s+=v;x.n++;x.mn=Math.min(x.mn,v);x.mx=Math.max(x.mx,v)}}
-function flushAg(id){const a=AG[id];if(!a||!cloud()||bridgeOn())return;const m={};for(const k in a.k){const x=a.k[k];m[k]={avg:+(x.s/x.n).toFixed(2),min:x.mn,max:x.mx,n:x.n}}
+// Chỉ máy ghi chính mới ghi dữ liệu gom theo phút lên Firestore để chống ghi đè 4 người
+function flushAg(id){const a=AG[id];if(!a||!isWriter())return;const m={};for(const k in a.k){const x=a.k[k];m[k]={avg:+(x.s/x.n).toFixed(2),min:x.mn,max:x.mx,n:x.n}}
  if(Object.keys(m).length)fs.doc(`readings/${id}/min/${a.m}`).set({t:a.m*60000,m}).catch(()=>{})}
-addEventListener('beforeunload',()=>IDS.forEach(flushAg));
+addEventListener('beforeunload',()=>{
+ IDS.forEach(flushAg);
+ if(fbOK&&user.uid){
+  fs.doc('config/presence').update({[user.uid+'_'+TAB_ID]:firebase.firestore.FieldValue.delete()}).catch(()=>{});
+  if(writerInfo.tab===TAB_ID)fs.doc('config/writer').set({uid:'',tab:'',name:'',at:0}).catch(()=>{});
+ }
+});
 let bridgeAt=0;const bridgeOn=()=>Date.now()-bridgeAt<120000;
 let HC={};
 async function loadHC(n){if(!fbOK||!user.uid)return;try{const q=await fs.collection(`readings/${n}/min`).where('t','>=',Date.now()-30*864e5).orderBy('t').limit(3000).get();
@@ -357,15 +428,22 @@ async function pfPw(){const u=auth.currentUser,n1=$('#pw1').value;
 async function pfSave(){try{const n=($('#pf-n').value.trim()||user.name).replace(/\s+/g,' ');
  if(n!==user.name){const c=await claimName(n,user.uid);if(c==='taken')return toast('Tên này đã có người dùng, hãy chọn tên khác',5000);if(c!=='ok')return toast('Không kiểm tra được tên, thử lại sau',5000);releaseName(user.name,user.uid)}
  await fs.doc('users/'+user.uid).update({name:n,phone:$('#pf-p').value.trim(),dept:$('#pf-d').value,prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}});
- user.name=n;$('#who').textContent=n+' · '+ROLE[user.role];toast('Đã lưu hồ sơ')}catch(e){toast('Không lưu được')}}
-function ev(text,type){const t=Date.now();EV.unshift({t,text,type:type||''});if(EV.length>400)EV.pop();if(!(/^(🔴|🟠|✔|💊)/.test(text)&&bridgeOn()))cSet('events/'+Math.floor(t/1000)+'_'+hh(text),{t,text,type:type||'',by:user.name})}
-function uev(text,type){ev(text,type);if(cloud())fs.doc(`users/${user.uid}/activity/${Date.now()}`).set({t:Date.now(),text}).catch(()=>{})}
+ user.name=n;$('#who').textContent=n+' · '+ROLE[user.role];beatPresence();toast('Đã lưu hồ sơ')}catch(e){toast('Không lưu được')}}
+
+// Phân biệt sự kiện tự động từ cảm biến (chỉ máy ghi chính ghi) và sự kiện thao tác người dùng (ai bấm người đó ghi)
+function ev(text,type,manual){
+ const t=Date.now();EV.unshift({t,text,type:type||''});if(EV.length>400)EV.pop();
+ const isAuto=/^(🔴|🟠|✔|💊)/.test(text);
+ if(manual||(!isAuto&&cloud())||(isAuto&&isWriter())){
+  cSet('events/'+Math.floor(t/1000)+'_'+hh(text),{t,text,type:type||'',by:user.name});
+ }
+}
+function uev(text,type){ev(text,type,true);if(cloud())fs.doc(`users/${user.uid}/activity/${Date.now()}`).set({t:Date.now(),text}).catch(()=>{})}
 
 // ---------- giao diện: sidebar + trang node ----------
 IDS.forEach(id=>{const o=N[id];
  $('#nv-nodes').insertAdjacentHTML('beforeend',`<div class="nav" data-p="${id}">${o.ic} ${o.n}</div>`);
  const nm=o.m.filter(x=>x[0]!=='last').map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('');
- // Sửa lỗi #1: thêm onchange="rNode('${id}')" để đổi loại biểu đồ ngay lập tức
  $('#node-pages').insertAdjacentHTML('beforeend',`<section id="p-${id}"><h2>${o.ic} ${o.n} <span class="badge" id="b-${id}">offline</span></h2>
   <div class="grid" id="t-${id}">${o.m.map(x=>`<div class="card kpi"><span>${x[1]}</span><b id="v-${id}-${x[0]}">--</b></div>`).join('')}</div>
   <div class="card"><div class="row"><select id="ms-${id}" onchange="rNode('${id}')">${nm}</select><span class="mut">Biểu đồ 60 điểm gần nhất (di chuột vào đồ thị để xem chi tiết)</span></div><canvas id="cv-${id}"></canvas>
@@ -375,11 +453,25 @@ $$('.nav[data-p]').forEach(e=>e.onclick=()=>go(e.dataset.p));
 function go(p){page=p;$$('section').forEach(s=>s.classList.toggle('on',s.id==='p-'+p));$$('.nav[data-p]').forEach(e=>e.classList.toggle('on',e.dataset.p===p));
  if(p==='history')hInit();if(p==='thresholds')thBuild();if(p==='devices')dvBuild();if(p==='patients')ptT();if(p==='alerts')alT();if(p==='users')usBuild();if(p==='profile')pfBuild();render()}
 
-// ---------- dữ liệu, cảnh báo ----------
+// ---------- dữ liệu, cảnh báo (chỉ máy ghi chính đẩy lên Firestore) ----------
 const online=id=>stat[id]==='online'||(seen[id]&&Date.now()-seen[id]<Math.max(15000,(CFG[id]||2)*2500));
-function mkAlert(id,msg,sev){const k=id+'|'+msg;if(ACT[k])return;const t=Date.now(),r={t,id,msg,sev,ack:null,end:null,docId:id+'_'+hh(msg)+'_'+Math.floor(t/60000)};ALERTS.unshift(r);if(!bridgeOn())cSet('alerts/'+r.docId,{t,id,msg,sev,end:null});if(ALERTS.length>300)ALERTS.pop();ACT[k]=r;ver++;
- ev(`${sev==='crit'?'🔴':'🟠'} ${N[id].n}: ${msg}`,'bad');if(sev==='crit')beep()}
-function clAlert(k){const r=ACT[k];if(!r)return;r.end=Date.now();if(!bridgeOn())cSet('alerts/'+r.docId,{end:r.end});delete ACT[k];ver++;ev(`✔ ${N[r.id].n}: hết "${r.msg}"`,'ok')}
+function mkAlert(id,msg,sev){
+ const k=id+'|'+msg;if(ACT[k])return;
+ const t=Date.now(),r={t,id,msg,sev,ack:null,end:null,docId:id+'_'+hh(msg)+'_'+Math.floor(t/60000)};
+ ALERTS.unshift(r);
+ if(isWriter())cSet('alerts/'+r.docId,{t,id,msg,sev,end:null});
+ if(ALERTS.length>300)ALERTS.pop();
+ ACT[k]=r;ver++;
+ ev(`${sev==='crit'?'🔴':'🟠'} ${N[id].n}: ${msg}`,'bad');
+ if(sev==='crit')beep();
+}
+function clAlert(k){
+ const r=ACT[k];if(!r)return;
+ r.end=Date.now();
+ if(isWriter())cSet('alerts/'+r.docId,{end:r.end});
+ delete ACT[k];ver++;
+ ev(`✔ ${N[r.id].n}: hết "${r.msg}"`,'ok');
+}
 function apply(id,j){
  const d=S[id]=Object.assign(S[id]||{},j);seen[id]=Date.now();agg(id,j);
  for(const k in j){if(typeof j[k]==='number'){(Hist[id][k]=Hist[id][k]||[]).push([Date.now(),j[k]]);if(Hist[id][k].length>4000)Hist[id][k].shift()}}
@@ -390,11 +482,10 @@ function apply(id,j){
  render()}
 function offCheck(){IDS.forEach(id=>{const k=id+'|Mất kết nối';if(!(seen[id]||stat[id]))return;if(!online(id))mkAlert(id,'Mất kết nối','crit');else clAlert(k)})}
 
-// Sửa lỗi #2: báo lỗi rõ ràng nếu MQTT chưa kết nối khi bấm nút điều khiển
 function cmd(id,v,btn){
  if(!can('ctl'))return toast('Tài khoản Khách chỉ được xem');
  if(!demo&&!client?.connected)return toast('Chưa kết nối MQTT Broker, không thể gửi lệnh!',3500);
- if(btn){btn.disabled=true;setTimeout(()=>btn.disabled=false,1200)}
+ if(btn){const old=btn.textContent;btn.disabled=true;btn.textContent='Đang gửi...';setTimeout(()=>{btn.disabled=false;btn.textContent=old},1200)}
  uev(`${user.name} gửi lệnh ${v} → ${N[id].n}`);
  if(demo)return apply(id,{[N[id].k]:(v==='ON'||v==='RUN')?1:0});
  client.publish(`${$('#pre').value}/${id}/cmd`,v);
@@ -486,7 +577,7 @@ function saveTH(){if(!can('cfg'))return toast('Chỉ chủ hệ thống được
 function resetTH(){if(!can('cfg'))return toast('Chỉ chủ hệ thống được chỉnh ngưỡng');TH=Object.assign({},TH0);localStorage.hTH=JSON.stringify(TH);cSet('config/thresholds',TH);thBuild()}
 function sendCfg(id){if(demo||!client?.connected)return;client.publish(`${$('#pre').value}/${id}/config`,JSON.stringify({interval:CFG[id],th:TH}),{retain:true})}
 
-// ---------- thiết bị (Sửa lỗi #2 và #6: khóa nếu không phải Chủ & kiểm tra MQTT) ----------
+// ---------- thiết bị ----------
 function dvBuild(){const dis=can('cfg')?'':'disabled';$('#dv-t').innerHTML=IDS.map(id=>`<tr><td>${N[id].ic} ${N[id].n}</td><td id="d-s-${id}"></td><td id="d-r-${id}"></td><td id="d-u-${id}"></td><td id="d-x-${id}"></td><td id="d-b-${id}"></td><td id="d-t-${id}"></td>
  <td><input type="number" min="1" value="${CFG[id]}" id="d-i-${id}" ${dis} style="width:60px"></td><td><button ${dis} onclick="setCfg('${id}')">Gửi</button></td></tr>`).join('');dvU()}
 function dvU(){IDS.forEach(id=>{const d=S[id]||{},on=online(id),s=(k,v)=>{const e=$(`#d-${k}-${id}`);if(e)e.innerHTML=v};
@@ -494,12 +585,14 @@ function dvU(){IDS.forEach(id=>{const d=S[id]||{},on=online(id),s=(k,v)=>{const 
 function setCfg(id){
  if(!can('cfg'))return toast('Chỉ chủ hệ thống được đổi cấu hình');
  if(!demo&&!client?.connected)return toast('Chưa kết nối MQTT Broker, không thể gửi cấu hình!',3500);
- CFG[id]=+$('#d-i-'+id).value||2;sendCfg(id);
+ CFG[id]=+$('#d-i-'+id).value||2;
+ cSet('config/devices',{[id]:CFG[id]});
+ sendCfg(id);
  uev(`${user.name} đặt chu kỳ ${CFG[id]}s cho ${N[id].n}`);
  toast(demo?'Demo: đã áp dụng':'Đã gửi cấu hình xuống '+N[id].n);
 }
 
-// ---------- bệnh nhân (Sửa lỗi #5: thêm Sửa và Xóa bệnh nhân) ----------
+// ---------- bệnh nhân ----------
 function ptT(){$('#pt-t').innerHTML=`<table><thead><tr><th>Tên</th><th>Giường</th><th>Thiết bị đang gắn</th></tr></thead><tbody>`+PT.map((p,i)=>`<tr class="cl" onclick="sel=${i};ptD()"><td>${esc(p.name)}</td><td>${esc(p.bed)}</td><td>${p.dev.map(d=>N[d].ic+' '+N[d].n).join(', ')}</td></tr>`).join('')+'</tbody></table>';ptD()}
 function ptD(){const p=PT[sel];if(!p)return $('#pt-d').innerHTML='';
  $('#pt-d').innerHTML=`<div class="row" style="justify-content:space-between;margin:0"><div><b>${esc(p.name)}</b> <span class="mut">— giường ${esc(p.bed)}</span></div>
@@ -517,7 +610,7 @@ async function delPt(i){if(user.role!=='doctor')return toast('Chỉ chủ hệ t
  if(fbOK&&user.uid&&p.docId)try{await fsW('del','patients/'+p.docId)}catch(e){return toast('Không xóa được trên máy chủ: '+(e.code||e.message))}
  PT.splice(i,1);sel=Math.max(0,sel-1);uev(user.name+' xóa hồ sơ bệnh nhân '+p.name);ptT()}
 
-// ---------- ca trực (Sửa lỗi #3: tự động lưu ghi chú bàn giao ca) ----------
+// ---------- ca trực ----------
 const inShift=()=>EV.filter(e=>e.t>=shiftStart),alS=()=>ALERTS.filter(a=>a.t>=shiftStart);
 let shNoteTimer=0;
 function saveShNote(){const val=$('#sh-note').value;localStorage.hShNote=val;clearTimeout(shNoteTimer);shNoteTimer=setTimeout(()=>cSet('config/shift',{start:shiftStart,note:val}),800)}
@@ -527,13 +620,13 @@ function rSh(){const A=alS();$('#sh-t').textContent='Bắt đầu ca: '+fT(shift
 function newShift(){if(!can('ctl'))return toast('Khách không được đổi ca');shiftStart=Date.now();localStorage.hSh=shiftStart;localStorage.hShNote='';$('#sh-note').value='';cSet('config/shift',{start:shiftStart,note:''});uev(user.name+' bắt đầu ca mới');rSh()}
 function exportShift(){const A=alS();dl('tom_tat_ca_truc.txt',`TÓM TẮT CA TRỰC\nNgười lập: ${user.name} (${ROLE[user.role]})\nBắt đầu: ${fT(shiftStart)}\nKết thúc: ${fT(Date.now())}\n\nCảnh báo nghiêm trọng: ${A.filter(a=>a.sev==='crit').length}\nCảnh báo nhẹ: ${A.filter(a=>a.sev!=='crit').length}\nChưa xử lý: ${A.filter(a=>!a.ack).length}\nTé ngã: ${A.filter(a=>a.msg.includes('té ngã')).length}\nLượt lấy thuốc: ${inShift().filter(e=>e.type==='med').length}\n\nGhi chú bàn giao:\n${$('#sh-note').value}\n\nSự kiện:\n`+inShift().map(e=>fT(e.t)+' - '+e.text).join('\n'))}
 
-// ---------- MQTT ----------
+// ---------- MQTT (Không tự gửi đè sendCfg khi người sau kết nối) ----------
 $('#conn').onclick=()=>{stopDemo();if(client)client.end(true);const p=$('#pre').value.trim(),mu=$('#muser').value.trim(),mp=$('#mpass').value;
  localStorage.hpre=p;localStorage.hmuser=mu;savePrefs();$('#st').textContent='Đang kết nối...';
  const opts={clientId:'web-'+Math.random().toString(16).slice(2,8),reconnectPeriod:3000};
  if(mu){opts.username=mu;opts.password=mp}
  client=mqtt.connect($('#url').value,opts);
- client.on('connect',()=>{$('#st').textContent='Đã kết nối ✔';client.subscribe([`${p}/+/data`,`${p}/+/status`]);IDS.forEach(sendCfg)});
+ client.on('connect',()=>{$('#st').textContent='Đã kết nối ✔';client.subscribe([`${p}/+/data`,`${p}/+/status`]);claimWriter()});
  client.on('close',()=>$('#st').textContent='Mất kết nối broker');client.on('error',e=>$('#st').textContent='Lỗi: '+e.message);
  client.on('message',(t,b)=>{
   const parts=t.split('/'),id=parts[parts.length-2],k=parts[parts.length-1];
