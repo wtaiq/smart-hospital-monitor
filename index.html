@@ -26,11 +26,11 @@ section{display:none}section.on{display:block}
 h2{margin:0 0 12px;font-size:18px}
 input,select,textarea{padding:7px 9px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;font-size:13px}
 button{padding:7px 12px;border:0;border-radius:8px;background:var(--pri);color:#fff;font-weight:600;cursor:pointer;font-size:13px;transition:opacity .15s}button.g{background:var(--bd);color:var(--tx)}button:disabled{opacity:.45;cursor:not-allowed}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin-bottom:12px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:12px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:12px}.grid .card{margin:0}
 .card.al{border-color:var(--bad)}
-.kpi b{font-size:26px;display:block}.kpi span,.mut{color:var(--mut);font-size:13px}
-.mt{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--bd);font-size:13px;color:var(--mut)}.mt b{color:var(--tx);font-size:15px}
+.kpi b{font-size:22px;display:block;margin-top:4px}.kpi span,.mut{color:var(--mut);font-size:13px}
+.mt{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--bd);font-size:13px;color:var(--mut)}.mt b{color:var(--tx);font-size:14px}
 .badge{font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bd);color:var(--mut)}.badge.ok{background:#22c55e22;color:var(--ok)}.badge.bad{background:#ef444426;color:var(--bad)}.badge.warn{background:#f59e0b26;color:var(--warn)}
 #banner{padding:10px 14px;border-radius:10px;margin-bottom:12px;background:#22c55e22;color:var(--ok);font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}#banner.bad{background:#ef444426;color:var(--bad)}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:7px 6px;border-bottom:1px solid var(--bd)}th{color:var(--mut);font-weight:500}tr.cl{cursor:pointer}tr.cl:hover{background:var(--bd)}
@@ -42,6 +42,7 @@ canvas{width:100%;height:175px;display:block;cursor:crosshair}
 .ro{opacity:.45;pointer-events:none}
 .online-list{padding:4px 10px;font-size:12px;color:var(--mut);line-height:1.5}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:5px}
+.led-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:13px;font-weight:600}
 @media(max-width:760px){body{flex-direction:column}aside{width:100%;height:auto;position:static}}
 </style>
 </head>
@@ -120,6 +121,10 @@ const ls=(k,d)=>{try{return JSON.parse(localStorage[k])??d}catch(e){return d}};
 const TH0={hrMin:50,hrMax:120,spo2:92,fever:38.5,rTmin:18,rTmax:30,co2:1000,pTmin:2,pTmax:8};
 const THL={hrMin:'Nhịp tim tối thiểu (bpm)',hrMax:'Nhịp tim tối đa (bpm)',spo2:'SpO₂ tối thiểu (%)',fever:'Sốt trên (°C)',rTmin:'Nhiệt độ phòng min (°C)',rTmax:'Nhiệt độ phòng max (°C)',co2:'CO₂ tối đa (ppm)',pTmin:'Tủ thuốc min (°C)',pTmax:'Tủ thuốc max (°C)'};
 let TH=Object.assign({},TH0,ls('hTH',{}));
+
+const MED_ST=['🟢 Bình thường','🔴 ĐANG NHẮC UỐNG!','✅ Đã lấy thuốc','⚠️ Quá giờ chưa lấy','🟡 Sắp đến giờ (30’)'];
+const LED_ST=['--','🔴 LED Đỏ + Còi','🟡 LED Vàng','🟢 LED Xanh'];
+
 const N={
  room:{n:'Phòng bệnh',ic:'🛏',m:[['temp','Nhiệt độ','°C',1],['hum','Độ ẩm','%',0],['co2','CO₂','ppm',0],['fan','Quạt','',0,['Tắt','Bật']]],k:'fan',c:[['Bật quạt','ON'],['Tắt quạt','OFF']],
   r:d=>[(d.temp>TH.rTmax||d.temp<TH.rTmin)&&['Nhiệt độ phòng bất thường','warn'],d.co2>TH.co2&&['CO₂ cao','warn']]},
@@ -127,16 +132,23 @@ const N={
   r:d=>[(d.hr<TH.hrMin||d.hr>TH.hrMax)&&['Nhịp tim bất thường','crit'],d.spo2<TH.spo2&&['SpO₂ thấp','crit'],d.temp>TH.fever&&['Sốt cao','warn']]},
  fall:{n:'Phát hiện té ngã',ic:'🚑',m:[['fall','Té ngã','',0,['Không','TÉ NGÃ!']],['bed','Giường','',0,['Trống','Có người']],['tilt','Góc nghiêng','°',0]],k:'alarm',c:[['Bật còi','ON'],['Tắt còi','OFF']],
   r:d=>[d.fall&&['Phát hiện té ngã','crit']]},
- pharmacy:{n:'Lấy thuốc',ic:'💊',m:[['temp','Nhiệt độ tủ','°C',1],['door','Cửa tủ','',0,['Đóng','MỞ']],['taken','Lượt lấy hôm nay','',0],['last','Thuốc vừa lấy']],k:'lock',c:[['Mở khóa','ON'],['Khóa','OFF']],
-  r:d=>[(d.temp>TH.pTmax||d.temp<TH.pTmin)&&['Nhiệt độ tủ thuốc ngoài ngưỡng','crit'],d.door&&['Cửa tủ đang mở','warn']]}
+ pharmacy:{n:'Lấy thuốc',ic:'💊',
+  m:[['temp','Nhiệt độ tủ','°C',1],['medSt','Trạng thái uống','',0,MED_ST],['ir','Cảm biến IR','',0,['Chờ lấy thuốc','Đã đưa tay lấy']],['led','Đèn & Còi tủ','',0,LED_ST],['taken','Lượt lấy hôm nay','',0],['rtcStr','Giờ RTC tủ thuốc']],
+  k:'buzzer',c:[['Nhắc uống ngay','ON'],['Tắt còi nhắc','OFF']],
+  r:d=>[(d.temp>TH.pTmax||d.temp<TH.pTmin)&&['Nhiệt độ tủ thuốc ngoài ngưỡng','crit'],d.medSt===1&&['Đang nhắc đến giờ uống thuốc','warn'],d.medSt===3&&['Bệnh nhân quá 10 phút chưa lấy thuốc!','crit']]}
 };
 const IDS=Object.keys(N),ROLE={doctor:'Chủ',nurse:'Y tá',guest:'Khách',pending:'Chờ duyệt',blocked:'Bị khóa'};
 const S={},seen={},stat={},CFG={},ACT={};let ALERTS=ls('hAL',[]),EV=ls('hEV',[]),Hist=ls('hHist',{}),PT=ls('hPT',[
  {docId:'seed0',name:'Nguyễn Văn A',bed:'101-A',dev:['vitals','fall']},{docId:'seed1',name:'Trần Thị B',bed:'102-B',dev:['vitals']},{docId:'seed2',name:'Lê Văn C',bed:'103-A',dev:['fall','room']}]);
-let shiftStart=ls('hSh',Date.now()),client,demo=null,user={name:'',role:'guest'},page='overview',ver=0,shown=-1,sel=0,lastTaken=null,snoozeUntil=0;
+let MED_SCH=ls('hMedSch',[
+ {h:8,m:0,drug:'Cữ sáng (Paracetamol 500mg)'},
+ {h:14,m:0,drug:'Cữ trưa (Vitamin C)'},
+ {h:21,m:35,drug:'Cữ tối (Thuốc huyết áp)'}
+]);
+let shiftStart=ls('hSh',Date.now()),client,demo=null,user={name:'',role:'guest'},page='overview',ver=0,shown=-1,sel=0,lastTaken=null,lastMedSt=null,snoozeUntil=0;
 const TAB_ID=Math.random().toString(36).slice(2,8);
 IDS.forEach(i=>{Hist[i]=Hist[i]||{};CFG[i]=2});
-$('#pre').value=localStorage.hpre||'hosp-'+Math.random().toString(36).slice(2,7);
+$('#pre').value=localStorage.hpre||'bv-tai-7k3q9x';
 $('#muser').value=localStorage.hmuser||'';
 $('#sh-note').value=localStorage.hShNote||'';
 
@@ -144,6 +156,7 @@ const can=a=>a==='ctl'?user.role!=='guest':user.role==='doctor';
 function toast(t,ms){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',ms||2500)}
 const fT=t=>new Date(t).toLocaleString('vi-VN');
 const fUp=s=>s==null?'--':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m';
+const pad2=n=>String(n).padStart(2,'0');
 
 // ---------- mở khóa AudioContext ngay lần chạm đầu tiên ----------
 let audioCtx=null;
@@ -258,7 +271,7 @@ function enter(u){user=u;$('#login').style.display='none';$('#who').textContent=
  $$('.btns button').forEach(b=>b.classList.toggle('ro',!can('ctl')));
  ['#btn-add-pt','#btn-new-sh'].forEach(s=>{const e=$(s);if(e)e.disabled=!can('ctl')});
  ['#btn-th-save','#btn-th-reset'].forEach(s=>{const e=$(s);if(e)e.disabled=!can('cfg')});
- uev('Đăng nhập: '+u.name+' ('+ROLE[u.role]+')');startSync();renderPresence();go('overview');if(u.role==='doctor'){usCount();apCard()}}
+ uev('Đăng nhập: '+u.name+' ('+ROLE[u.role]+')');startSync();renderPresence();medSchBuild();go('overview');if(u.role==='doctor'){usCount();apCard()}}
 async function logout(){
  if(fbOK&&user.uid){try{await fs.doc('config/presence').update({[user.uid+'_'+TAB_ID]:firebase.firestore.FieldValue.delete()})}catch(e){}
   if(writerInfo.tab===TAB_ID)try{await fs.doc('config/writer').set({uid:'',tab:'',name:'',at:0})}catch(e){}
@@ -327,6 +340,7 @@ function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
   else if(!q.empty){PT=q.docs.map(d=>({...d.data(),docId:d.id}));if(page==='patients')ptT()}},fsWarn);
  fs.doc('config/thresholds').onSnapshot(d=>{if(d.exists){TH=Object.assign({},TH0,d.data());if(page==='thresholds')thBuild()}},fsWarn);
  fs.doc('config/devices').onSnapshot(d=>{if(d.exists){Object.assign(CFG,d.data());if(page==='devices')dvBuild()}},fsWarn);
+ fs.doc('config/medSchedule').onSnapshot(d=>{if(d.exists&&Array.isArray(d.data().list)){MED_SCH=d.data().list;localStorage.hMedSch=JSON.stringify(MED_SCH);medSchBuild()}},fsWarn);
  fs.doc('config/writer').onSnapshot(d=>{if(d.exists){writerInfo=d.data();renderPresence()}},fsWarn);
  fs.doc('config/presence').onSnapshot(d=>{if(d.exists){presenceMap=d.data()||{};renderPresence()}},fsWarn);
  fs.doc('config/bridge').onSnapshot(d=>{bridgeAt=d.exists?(d.data().lastSeen||0):0;renderPresence()},fsWarn);
@@ -336,8 +350,7 @@ function startSync(){if(!fbOK||!user.uid||synced)return;synced=true;
 
 const AG={};
 function agg(id,j){const m=Math.floor(Date.now()/60000);let a=AG[id];if(a&&a.m!==m){flushAg(id);a=null}if(!a)a=AG[id]={m,k:{}};
- for(const k in j){const v=j[k];if(typeof v!=='number'||k==='up'||k==='rst')continue;const x=a.k[k]=a.k[k]||{s:0,mn:1e9,mx:-1e9,n:0};x.s+=v;x.n++;x.mn=Math.min(x.mn,v);x.mx=Math.max(x.mx,v)}}
-// Chỉ máy ghi chính mới ghi dữ liệu gom theo phút lên Firestore để chống ghi đè 4 người
+ for(const k in j){const v=j[k];if(typeof v!=='number'||k==='up'||k==='rst'||k==='rtc_hour'||k==='rtc_minute'||k==='rtc_second')continue;const x=a.k[k]=a.k[k]||{s:0,mn:1e9,mx:-1e9,n:0};x.s+=v;x.n++;x.mn=Math.min(x.mn,v);x.mx=Math.max(x.mx,v)}}
 function flushAg(id){const a=AG[id];if(!a||!isWriter())return;const m={};for(const k in a.k){const x=a.k[k];m[k]={avg:+(x.s/x.n).toFixed(2),min:x.mn,max:x.mx,n:x.n}}
  if(Object.keys(m).length)fs.doc(`readings/${id}/min/${a.m}`).set({t:a.m*60000,m}).catch(()=>{})}
 addEventListener('beforeunload',()=>{
@@ -349,7 +362,7 @@ addEventListener('beforeunload',()=>{
 });
 let bridgeAt=0;const bridgeOn=()=>Date.now()-bridgeAt<120000;
 let HC={};
-async function loadHC(n){if(!fbOK||!user.uid)return;try{const q=await fs.collection(`readings/${n}/min`).where('t','>=',Date.now()-30*864e5).orderBy('t').limit(3000).get();
+async function loadHC(n){if(!fbOK||user.uid==null)return;try{const q=await fs.collection(`readings/${n}/min`).where('t','>=',Date.now()-30*864e5).orderBy('t').limit(3000).get();
  HC[n]={};q.docs.forEach(d=>{const x=d.data();for(const k in x.m)(HC[n][k]=HC[n][k]||[]).push([x.t,x.m[k].avg,x.m[k].min,x.m[k].max,x.m[k].n])});hD()}catch(e){}}
 
 // ---------- tài khoản: quản lý & hồ sơ ----------
@@ -430,7 +443,6 @@ async function pfSave(){try{const n=($('#pf-n').value.trim()||user.name).replace
  await fs.doc('users/'+user.uid).update({name:n,phone:$('#pf-p').value.trim(),dept:$('#pf-d').value,prefs:{snd:$('#snd').checked,aol:$('#aol').checked,url:$('#url').value,pre:$('#pre').value}});
  user.name=n;$('#who').textContent=n+' · '+ROLE[user.role];beatPresence();toast('Đã lưu hồ sơ')}catch(e){toast('Không lưu được')}}
 
-// Phân biệt sự kiện tự động từ cảm biến (chỉ máy ghi chính ghi) và sự kiện thao tác người dùng (ai bấm người đó ghi)
 function ev(text,type,manual){
  const t=Date.now();EV.unshift({t,text,type:type||''});if(EV.length>400)EV.pop();
  const isAuto=/^(🔴|🟠|✔|💊)/.test(text);
@@ -443,15 +455,85 @@ function uev(text,type){ev(text,type,true);if(cloud())fs.doc(`users/${user.uid}/
 // ---------- giao diện: sidebar + trang node ----------
 IDS.forEach(id=>{const o=N[id];
  $('#nv-nodes').insertAdjacentHTML('beforeend',`<div class="nav" data-p="${id}">${o.ic} ${o.n}</div>`);
- const nm=o.m.filter(x=>x[0]!=='last').map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('');
+ const nm=o.m.filter(x=>x[0]!=='last'&&x[0]!=='rtcStr'&&!x[4]).map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('');
+ const extraCard=id==='pharmacy'?`
+  <div class="card">
+   <div class="row" style="justify-content:space-between;margin-bottom:8px">
+    <b>⏰ Lịch nhắc uống thuốc &amp; Đồng bộ xuống ESP32</b>
+    <span class="badge ok" id="next-dose-badge">Đang tính cữ tiếp theo...</span>
+   </div>
+   <div class="row btns">
+    <input type="time" id="med-new-time" value="08:00">
+    <input type="text" id="med-new-drug" placeholder="Tên thuốc / Ghi chú cữ uống (VD: Paracetamol 500mg)" style="flex:1;min-width:180px">
+    <button onclick="addMedDose()">+ Thêm giờ</button>
+    <button class="g" onclick="syncMedSch(true)">📡 Lưu &amp; gửi xuống ESP32</button>
+   </div>
+   <table>
+    <thead><tr><th>Khung giờ</th><th>Tên thuốc / Cữ uống</th><th>Cảnh báo trước</th><th>Nhắc tối đa</th><th></th></tr></thead>
+    <tbody id="med-sch-t"></tbody>
+   </table>
+   <div class="mut" style="margin-top:8px">Đèn vàng sáng trước 30 phút • Đèn đỏ + còi kêu đúng giờ trong tối đa 10 phút • Đưa tay vào cảm biến IR để xác nhận đã lấy thuốc.</div>
+  </div>`:'';
+
  $('#node-pages').insertAdjacentHTML('beforeend',`<section id="p-${id}"><h2>${o.ic} ${o.n} <span class="badge" id="b-${id}">offline</span></h2>
   <div class="grid" id="t-${id}">${o.m.map(x=>`<div class="card kpi"><span>${x[1]}</span><b id="v-${id}-${x[0]}">--</b></div>`).join('')}</div>
+  ${extraCard}
   <div class="card"><div class="row"><select id="ms-${id}" onchange="rNode('${id}')">${nm}</select><span class="mut">Biểu đồ 60 điểm gần nhất (di chuột vào đồ thị để xem chi tiết)</span></div><canvas id="cv-${id}"></canvas>
   <div class="row btns" style="margin:10px 0 0">${o.c.map((b,i)=>`<button class="${i?'g':''}" onclick="cmd('${id}','${b[1]}',this)">${b[0]}</button>`).join('')}</div></div></section>`)});
 $('#h-n').innerHTML=IDS.map(i=>`<option value="${i}">${N[i].n}</option>`).join('');
 $$('.nav[data-p]').forEach(e=>e.onclick=()=>go(e.dataset.p));
 function go(p){page=p;$$('section').forEach(s=>s.classList.toggle('on',s.id==='p-'+p));$$('.nav[data-p]').forEach(e=>e.classList.toggle('on',e.dataset.p===p));
- if(p==='history')hInit();if(p==='thresholds')thBuild();if(p==='devices')dvBuild();if(p==='patients')ptT();if(p==='alerts')alT();if(p==='users')usBuild();if(p==='profile')pfBuild();render()}
+ if(p==='history')hInit();if(p==='thresholds')thBuild();if(p==='devices')dvBuild();if(p==='patients')ptT();if(p==='alerts')alT();if(p==='users')usBuild();if(p==='profile')pfBuild();if(p==='pharmacy')medSchBuild();render()}
+
+// ---------- quản lý lịch uống thuốc ----------
+function medSchBuild(){
+ const tb=$('#med-sch-t');if(!tb)return;
+ MED_SCH.sort((a,b)=>(a.h*60+a.m)-(b.h*60+b.m));
+ const dis=can('ctl')?'':'disabled';
+ tb.innerHTML=MED_SCH.map((x,i)=>`<tr>
+  <td><b>${pad2(x.h)}:${pad2(x.m)}</b></td>
+  <td>${esc(x.drug||'Cữ uống thuốc')}</td>
+  <td>30 phút (LED Vàng)</td>
+  <td>10 phút (LED Đỏ + Còi)</td>
+  <td><button class="g" ${dis} onclick="delMedDose(${i})">Xóa</button></td>
+ </tr>`).join('')||'<tr><td colspan="5">Chưa có lịch uống thuốc nào</td></tr>';
+ updateNextDoseBadge();
+}
+function updateNextDoseBadge(){
+ const el=$('#next-dose-badge');if(!el)return;
+ if(!MED_SCH.length){el.textContent='Chưa đặt lịch';return}
+ const now=new Date(),cur=now.getHours()*60+now.getMinutes();
+ let next=MED_SCH.find(x=>(x.h*60+x.m)>=cur);
+ let diff=0;
+ if(next){diff=(next.h*60+next.m)-cur}
+ else{next=MED_SCH[0];diff=(24*60-cur)+(next.h*60+next.m)}
+ const hh=Math.floor(diff/60),mm=diff%60;
+ el.textContent=`Cữ tiếp theo: ${pad2(next.h)}:${pad2(next.m)} (còn ${hh?hh+'h ':''}${mm}p)`;
+}
+function addMedDose(){
+ if(!can('ctl'))return toast('Khách không được chỉnh lịch uống thuốc');
+ const tv=$('#med-new-time').value;if(!tv)return toast('Chọn giờ uống thuốc');
+ const [h,m]=tv.split(':').map(Number);
+ const drug=$('#med-new-drug').value.trim()||`Cữ ${pad2(h)}:${pad2(m)}`;
+ MED_SCH.push({h,m,drug});
+ $('#med-new-drug').value='';
+ syncMedSch(true);
+}
+function delMedDose(i){
+ if(!can('ctl'))return toast('Khách không được xóa lịch');
+ MED_SCH.splice(i,1);
+ syncMedSch(true);
+}
+function syncMedSch(notify){
+ localStorage.hMedSch=JSON.stringify(MED_SCH);
+ cSet('config/medSchedule',{list:MED_SCH});
+ sendCfg('pharmacy');
+ medSchBuild();
+ if(notify){
+  uev(`${user.name} cập nhật lịch uống thuốc (${MED_SCH.length} cữ/ngày)`);
+  toast(demo?'Demo: đã cập nhật lịch uống thuốc':'Đã lưu lịch & gửi xuống ESP32 tủ thuốc');
+ }
+}
 
 // ---------- dữ liệu, cảnh báo (chỉ máy ghi chính đẩy lên Firestore) ----------
 const online=id=>stat[id]==='online'||(seen[id]&&Date.now()-seen[id]<Math.max(15000,(CFG[id]||2)*2500));
@@ -472,10 +554,25 @@ function clAlert(k){
  delete ACT[k];ver++;
  ev(`✔ ${N[r.id].n}: hết "${r.msg}"`,'ok');
 }
+function normalizePharmacy(j){
+ // Chuẩn hóa dữ liệu từ code ESP32 của bạn sang khóa của Web
+ if(j.medication_status!=null&&j.medSt==null)j.medSt=j.medication_status;
+ if(j.ir_detected!=null&&j.ir==null)j.ir=j.ir_detected?1:0;
+ if(j.led_status!=null&&j.led==null)j.led=j.led_status;
+ if(j.rtc_hour!=null&&j.rtc_minute!=null){
+  j.rtcStr=`${pad2(j.rtc_hour)}:${pad2(j.rtc_minute)}${j.rtc_second!=null?':'+pad2(j.rtc_second):''}`;
+ }
+ if(j.medSt===2&&lastMedSt!==2){
+  j.taken=(S.pharmacy?.taken||0)+1;
+  ev('💊 Bệnh nhân đã đưa tay lấy thuốc đúng giờ (IR xác nhận)','med');
+ }
+ lastMedSt=j.medSt;
+}
 function apply(id,j){
+ if(id==='pharmacy')normalizePharmacy(j);
  const d=S[id]=Object.assign(S[id]||{},j);seen[id]=Date.now();agg(id,j);
  for(const k in j){if(typeof j[k]==='number'){(Hist[id][k]=Hist[id][k]||[]).push([Date.now(),j[k]]);if(Hist[id][k].length>4000)Hist[id][k].shift()}}
- if(id==='pharmacy'&&d.taken!=null){if(lastTaken!=null&&d.taken>lastTaken)ev('💊 Lấy thuốc: '+(d.last||'?')+' (lượt '+d.taken+')','med');lastTaken=d.taken}
+ if(id==='pharmacy'&&d.taken!=null){if(lastTaken!=null&&d.taken>lastTaken&&d.medSt!==2)ev('💊 Lấy thuốc (lượt '+d.taken+')','med');lastTaken=d.taken}
  const now=N[id].r(d).filter(Boolean),keys=now.map(a=>id+'|'+a[0]);
  now.forEach(a=>mkAlert(id,a[0],a[1]));
  Object.keys(ACT).filter(k=>k.startsWith(id+'|')&&!k.endsWith('|Mất kết nối')&&!keys.includes(k)).forEach(clAlert);
@@ -487,7 +584,10 @@ function cmd(id,v,btn){
  if(!demo&&!client?.connected)return toast('Chưa kết nối MQTT Broker, không thể gửi lệnh!',3500);
  if(btn){const old=btn.textContent;btn.disabled=true;btn.textContent='Đang gửi...';setTimeout(()=>{btn.disabled=false;btn.textContent=old},1200)}
  uev(`${user.name} gửi lệnh ${v} → ${N[id].n}`);
- if(demo)return apply(id,{[N[id].k]:(v==='ON'||v==='RUN')?1:0});
+ if(demo){
+  if(id==='pharmacy')return apply(id,v==='ON'?{medSt:1,led:1,ir:0}:{medSt:0,led:3,ir:0});
+  return apply(id,{[N[id].k]:(v==='ON'||v==='RUN')?1:0});
+ }
  client.publish(`${$('#pre').value}/${id}/cmd`,v);
 }
 
@@ -504,7 +604,7 @@ const TH_MAP={
  'vitals.hr':['hrMin','hrMax'],'vitals.spo2':['spo2'],'vitals.temp':['fever'],
  'pharmacy.temp':['pTmin','pTmax']
 };
-function fmt(x,v){if(v==null)return '--';if(x[4])return x[4][v?1:0];return typeof v==='string'?v:(+v).toFixed(x[3])+(x[2]?' '+x[2]:'')}
+function fmt(x,v){if(v==null)return '--';if(x[4])return x[4][v]??'--';return typeof v==='string'?v:(+v).toFixed(x[3])+(x[2]?' '+x[2]:'')}
 function drawC(cv,pts,col,thKeys,hoverX){
  const w=cv.width=cv.clientWidth||600,h=cv.height=cv.clientHeight||175,g=cv.getContext('2d');g.clearRect(0,0,w,h);
  cv._plot={pts,col,thKeys};
@@ -552,7 +652,7 @@ function rNode(id){const d=S[id]||{},o=N[id],al=Object.keys(ACT).some(k=>k.start
 // ---------- lịch sử & thống kê ----------
 function hInit(){hM();hD();loadHC($('#h-n').value)}
 $('#h-n').onchange=()=>{hM();hD();loadHC($('#h-n').value)};['h-m','h-r','h-g'].forEach(i=>$('#'+i).onchange=hD);
-function hM(){const n=$('#h-n').value;$('#h-m').innerHTML=N[n].m.filter(x=>x[0]!=='last').map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')+'<option value="rssi">RSSI</option><option value="bat">Pin</option>'}
+function hM(){const n=$('#h-n').value;$('#h-m').innerHTML=N[n].m.filter(x=>x[0]!=='last'&&x[0]!=='rtcStr'&&!x[4]).map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')+'<option value="rssi">RSSI</option><option value="bat">Pin</option>'}
 function hRows(){const n=$('#h-n').value,m=$('#h-m').value,r=+$('#h-r').value,g=+$('#h-g').value,t0=r?Date.now()-r:0;
  let p=(HC[n]?.[m]||[]).filter(x=>x[0]>=t0);const lt=p.length?p[p.length-1][0]:0;
  p=p.concat((Hist[n][m]||[]).filter(x=>x[0]>=t0&&x[0]>lt+60000).map(x=>[x[0],x[1],x[1],x[1],1]));
@@ -575,7 +675,11 @@ function alT(){shown=ver;$('#al-t').innerHTML=`<table><thead><tr><th>Thời đi�
 function thBuild(){$('#th-f').innerHTML=Object.keys(THL).map(k=>`<label class="mut">${THL[k]}<br><input type="number" step="0.1" id="th-${k}" value="${TH[k]}" ${can('cfg')?'':'disabled'} style="width:100%"></label>`).join('')}
 function saveTH(){if(!can('cfg'))return toast('Chỉ chủ hệ thống được chỉnh ngưỡng');Object.keys(THL).forEach(k=>TH[k]=+$('#th-'+k).value);localStorage.hTH=JSON.stringify(TH);cSet('config/thresholds',TH);IDS.forEach(sendCfg);uev(user.name+' cập nhật ngưỡng cảnh báo');toast('Đã lưu ngưỡng')}
 function resetTH(){if(!can('cfg'))return toast('Chỉ chủ hệ thống được chỉnh ngưỡng');TH=Object.assign({},TH0);localStorage.hTH=JSON.stringify(TH);cSet('config/thresholds',TH);thBuild()}
-function sendCfg(id){if(demo||!client?.connected)return;client.publish(`${$('#pre').value}/${id}/config`,JSON.stringify({interval:CFG[id],th:TH}),{retain:true})}
+function sendCfg(id){if(demo||!client?.connected)return;
+ const payload={interval:CFG[id],th:TH};
+ if(id==='pharmacy')payload.schedule=MED_SCH;
+ client.publish(`${$('#pre').value}/${id}/config`,JSON.stringify(payload),{retain:true})
+}
 
 // ---------- thiết bị ----------
 function dvBuild(){const dis=can('cfg')?'':'disabled';$('#dv-t').innerHTML=IDS.map(id=>`<tr><td>${N[id].ic} ${N[id].n}</td><td id="d-s-${id}"></td><td id="d-r-${id}"></td><td id="d-u-${id}"></td><td id="d-x-${id}"></td><td id="d-b-${id}"></td><td id="d-t-${id}"></td>
@@ -620,7 +724,7 @@ function rSh(){const A=alS();$('#sh-t').textContent='Bắt đầu ca: '+fT(shift
 function newShift(){if(!can('ctl'))return toast('Khách không được đổi ca');shiftStart=Date.now();localStorage.hSh=shiftStart;localStorage.hShNote='';$('#sh-note').value='';cSet('config/shift',{start:shiftStart,note:''});uev(user.name+' bắt đầu ca mới');rSh()}
 function exportShift(){const A=alS();dl('tom_tat_ca_truc.txt',`TÓM TẮT CA TRỰC\nNgười lập: ${user.name} (${ROLE[user.role]})\nBắt đầu: ${fT(shiftStart)}\nKết thúc: ${fT(Date.now())}\n\nCảnh báo nghiêm trọng: ${A.filter(a=>a.sev==='crit').length}\nCảnh báo nhẹ: ${A.filter(a=>a.sev!=='crit').length}\nChưa xử lý: ${A.filter(a=>!a.ack).length}\nTé ngã: ${A.filter(a=>a.msg.includes('té ngã')).length}\nLượt lấy thuốc: ${inShift().filter(e=>e.type==='med').length}\n\nGhi chú bàn giao:\n${$('#sh-note').value}\n\nSự kiện:\n`+inShift().map(e=>fT(e.t)+' - '+e.text).join('\n'))}
 
-// ---------- MQTT (Không tự gửi đè sendCfg khi người sau kết nối) ----------
+// ---------- MQTT ----------
 $('#conn').onclick=()=>{stopDemo();if(client)client.end(true);const p=$('#pre').value.trim(),mu=$('#muser').value.trim(),mp=$('#mpass').value;
  localStorage.hpre=p;localStorage.hmuser=mu;savePrefs();$('#st').textContent='Đang kết nối...';
  const opts={clientId:'web-'+Math.random().toString(16).slice(2,8),reconnectPeriod:3000};
@@ -636,19 +740,21 @@ $('#conn').onclick=()=>{stopDemo();if(client)client.end(true);const p=$('#pre').
 // ---------- demo ----------
 const t0=Date.now();let taken=7;const r=(a,b)=>a+Math.random()*(b-a);
 function gen(i,bad,ts){const dev=()=>({rssi:Math.round(r(-70,-55)),up:Math.round((ts-t0)/1000)+86400,rst:2,bat:Math.round(92-i*.01)});
+ const now=new Date(ts);
+ const mSt=bad?1:(i%15===0?4:0);
  return{room:{temp:25+2*Math.sin(i/30)+r(-.4,.4),hum:r(50,65),co2:r(450,900),...dev()},
   vitals:{hr:bad?r(125,140):74+8*Math.sin(i/12)+r(-3,3),spo2:bad?r(86,90):r(95,99),temp:r(36.4,37.2),...dev()},
   fall:{fall:bad&&Math.random()<.5?1:0,bed:1,tilt:Math.round(r(0,8)),...dev()},
-  pharmacy:{temp:bad?r(8.5,10):4+Math.sin(i/20)+r(-.3,.3),door:bad&&Math.random()<.4?1:0,taken,last:'Paracetamol 500mg',...dev()}}}
+  pharmacy:{temp:bad?r(8.5,10):4+Math.sin(i/20)+r(-.3,.3),medSt:mSt,ir:0,led:mSt===1?1:(mSt===4?2:3),taken,rtcStr:`${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`,...dev()}}}
 function stopDemo(){if(demo){clearInterval(demo);demo=null;$('#demo').textContent='Chạy demo'}}
 $('#demo').onclick=()=>{if(demo)return stopDemo();if(client){client.end(true);client=null}
  $('#st').textContent='Chế độ demo';$('#demo').textContent='Dừng demo';
  if(!(Hist.room.temp||[]).length){for(let i=0;i<288;i++){const ts=Date.now()-(288-i)*300000,g=gen(i,false,ts);IDS.forEach(id=>{for(const k in g[id])if(typeof g[id][k]==='number')(Hist[id][k]=Hist[id][k]||[]).push([ts,g[id][k]])})}}
- let i=288;const tick=()=>{const bad=Math.random()<.07;if(Math.random()<.15){taken++}const g=gen(i++,bad,Date.now());g.pharmacy.last=['Paracetamol 500mg','Amoxicillin 500mg','Insulin','Vitamin C'][taken%4];IDS.forEach(id=>apply(id,g[id]));offCheck()};tick();demo=setInterval(tick,2000)};
+ let i=288;const tick=()=>{const bad=Math.random()<.07;if(Math.random()<.15){taken++}const g=gen(i++,bad,Date.now());IDS.forEach(id=>apply(id,g[id]));offCheck()};tick();demo=setInterval(tick,2000)};
 
 let lastOnMask='';
 setInterval(()=>{
- offCheck();
+ offCheck();updateNextDoseBadge();
  const mask=IDS.map(online).join(',');
  if(mask!==lastOnMask){lastOnMask=mask;render()}
  else if(page==='devices')dvU();
