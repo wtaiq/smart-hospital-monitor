@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() {
+      return request.auth != null;
+    }
+    function owner() {
+      return signed()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'taiphamhuy115@gmail.com';
+    }
+    function myRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'none';
+    }
+    function doctor() {
+      return owner() || (signed() && myRole() == 'doctor');
+    }
+    function staff() {
+      return doctor() || (signed() && myRole() == 'nurse');
+    }
+    function ok() {
+      return staff() || (signed() && myRole() == 'guest');
+    }
+
+    // Ho so tai khoan (3 vai: doctor=Truong khoa, nurse=Y ta, guest=Khach)
+    match /users/{uid} {
+      allow read: if doctor() || (signed() && request.auth.uid == uid);
+      allow create: if signed() && request.auth.uid == uid
+        && (request.resource.data.role == 'pending' || (owner() && request.resource.data.role == 'doctor'));
+      allow update: if doctor()
+        || (signed() && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role);
+      allow delete: if doctor();
+
+      match /activity/{actId} {
+        allow read, write: if signed() && (request.auth.uid == uid || doctor());
+      }
+    }
+
+    // Bang giu ten duy nhat
+    match /names/{nameKey} {
+      allow read: if signed();
+      allow create: if signed() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if doctor() || (signed() && resource.data.uid == request.auth.uid);
+    }
+
+    // Canh bao & dieu phoi (Truong khoa / Y ta tao, nhan, dieu phoi, xac nhan; chi Truong khoa xoa)
+    match /alerts/{alertId} {
+      allow read: if ok();
+      allow create, update: if staff();
+      allow delete: if doctor();
+    }
+
+    // Su kien he thong
+    match /events/{eventId} {
+      allow read: if ok();
+      allow create, update: if staff();
+      allow delete: if doctor();
+    }
+
+    // Danh sach benh nhan & giuong
+    match /patients/{patientId} {
+      allow read: if ok();
+      allow create, update: if staff();
+      allow delete: if doctor();
+    }
+
+    // So do lich su gom theo phut
+    match /readings/{node}/min/{minuteId} {
+      allow read: if ok();
+      allow create, update: if staff();
+      allow delete: if doctor();
+    }
+
+    // Cau hinh dung chung
+    match /config/medSchedule {
+      allow read: if ok();
+      allow write: if staff();
+    }
+    match /config/shift {
+      allow read: if ok();
+      allow write: if staff();
+    }
+    match /config/writer {
+      allow read: if ok();
+      allow write: if staff();
+    }
+    match /config/presence {
+      allow read: if ok();
+      allow write: if ok();
+    }
+    match /config/thresholds {
+      allow read: if ok();
+      allow write: if doctor();
+    }
+    match /config/devices {
+      allow read: if ok();
+      allow write: if doctor();
+    }
+    match /config/bridge {
+      allow read: if ok();
+      allow write: if doctor();
+    }
+    match /config/{other} {
+      allow read: if ok();
+      allow write: if doctor();
+    }
+  }
+}
