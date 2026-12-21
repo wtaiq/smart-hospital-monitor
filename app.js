@@ -32,8 +32,29 @@ const TEMP_STATUS_MAP = {
   LOW: '🔵 Quá lạnh',
   SENSOR_ERROR: '⚠️ Lỗi cảm biến DHT11'
 };
+const FALL_TEMP_HIGH = 35;
+const FALL_TEMP_LOW = 16;
+const FALL_TYPE_MAP = {
+  NONE: '🟢 Không có (An toàn)',
+  'TE NGUA': '🔴 Té ngửa',
+  'TE SAP': '🔴 Té sấp',
+  'TE TRAI': '🔴 Té nghiêng trái',
+  'TE PHAI': '🔴 Té nghiêng phải',
+  'TE CAO': '🔴 Té từ trên cao',
+  'TE NGOI': '🔴 Té ngồi',
+  'TE NGA': '🔴 Té ngã'
+};
+const FALL_TYPE_PLAIN = {
+  'TE NGUA': 'Té ngửa',
+  'TE SAP': 'Té sấp',
+  'TE TRAI': 'Té nghiêng trái',
+  'TE PHAI': 'Té nghiêng phải',
+  'TE CAO': 'Té từ trên cao',
+  'TE NGOI': 'Té ngồi',
+  'TE NGA': 'Té ngã'
+};
 
-const NON_CHART_KEYS = new Set(['last', 'rtcStr', 'tempStatusStr']);
+const NON_CHART_KEYS = new Set(['last', 'rtcStr', 'tempStatusStr', 'typeStr', 'envStr']);
 
 const normSev = s => (s === 'p1' || s === 'crit') ? 'p1' : (s === 'p2' ? 'p2' : 'p3');
 const SEV_ORDER = { p1: 0, p2: 1, p3: 2 };
@@ -74,10 +95,21 @@ const N = {
     m: [
       ['fall', 'Té ngã', '', 0, ['Không', 'TÉ NGÃ!']],
       ['bed', 'Giường', '', 0, ['Trống', 'Có người']],
-      ['tilt', 'Góc nghiêng', '°', 0]
+      ['tilt', 'Góc nghiêng', '°', 0],
+      ['temp', 'Nhiệt độ ngoài trời', '°C', 1],
+      ['typeStr', 'Kiểu té'],
+      ['envStr', 'Môi trường té']
     ],
     k: 'alarm', c: [['Bật còi', 'ON'], ['Tắt còi', 'OFF']],
-    r: d => [d.fall && ['Phát hiện té ngã', 'p1']]
+    r: d => {
+      if (!d.fall) return [];
+      const parts = [];
+      if (d.type && d.type !== 'NONE') parts.push(FALL_TYPE_PLAIN[d.type] || d.type);
+      if (d.urgency === 1) parts.push('Ngoài nắng (Nguy cấp)');
+      else if (d.urgency === 2) parts.push('Trời lạnh (Nguy cấp)');
+      else if (d.urgency === 0) parts.push('Trong nhà');
+      return [[parts.length ? `Phát hiện té ngã: ${parts.join(' · ')}` : 'Phát hiện té ngã', 'p1']];
+    }
   },
   pharmacy: {
     n: 'Tủ thuốc GSP', ic: '💊',
@@ -878,7 +910,7 @@ IDS.forEach(id => {
         <tbody id="med-sch-t"></tbody>
       </table>
       <div class="mut" style="margin-top:8px">Đèn vàng sáng trước 30 phút • Đèn đỏ + còi kêu đúng giờ tối đa 10 phút • Đưa tay vào cảm biến IR để xác nhận đã lấy thuốc.</div>
-    </div>` : '';
+    </div>` : (id === 'fall' ? `<div id="fall-detail-card"></div>` : '');
 
   $('#node-pages').insertAdjacentHTML('beforeend', `
     <section id="p-${id}">
@@ -1051,8 +1083,80 @@ function normalizePharmacy(j) {
   lastMedSt = j.medSt;
 }
 
+function getFallEnvInfo(d) {
+  d = d || {};
+  const hasTemp = typeof d.temp === 'number' && !isNaN(d.temp);
+  if (d.fall) {
+    if (d.urgency === 1 || (d.urgency == null && hasTemp && d.temp >= FALL_TEMP_HIGH)) {
+      return {
+        label: '☀️ Ngoài nắng (Nguy cấp)',
+        detail: `Ngoài trời nắng nóng (≥ ${FALL_TEMP_HIGH}°C) — Mức NGUY CẤP`,
+        sev: 'critical-hot',
+        badgeClass: 'p1'
+      };
+    }
+    if (d.urgency === 2 || (d.urgency == null && hasTemp && d.temp < FALL_TEMP_LOW)) {
+      return {
+        label: '❄️ Trời lạnh (Nguy cấp)',
+        detail: `Ngoài trời đêm lạnh (< ${FALL_TEMP_LOW}°C) — Mức NGUY CẤP`,
+        sev: 'critical-cold',
+        badgeClass: 'p1'
+      };
+    }
+    return {
+      label: '🏠 Trong nhà (Tiêu chuẩn)',
+      detail: `Môi trường tiêu chuẩn (${FALL_TEMP_LOW}°C – ${FALL_TEMP_HIGH}°C)`,
+      sev: 'standard',
+      badgeClass: 'warn'
+    };
+  }
+  if (hasTemp) {
+    if (d.temp >= FALL_TEMP_HIGH) {
+      return {
+        label: '☀️ Ngoài nắng (Chưa té)',
+        detail: `Nhiệt độ ngoài trời ≥ ${FALL_TEMP_HIGH}°C — Chưa ghi nhận té`,
+        sev: 'hot',
+        badgeClass: 'warn'
+      };
+    }
+    if (d.temp < FALL_TEMP_LOW) {
+      return {
+        label: '❄️ Trời lạnh (Chưa té)',
+        detail: `Nhiệt độ ngoài trời < ${FALL_TEMP_LOW}°C — Chưa ghi nhận té`,
+        sev: 'cold',
+        badgeClass: 'warn'
+      };
+    }
+    return {
+      label: '🏠 Trong nhà / Bình thường',
+      detail: 'Môi trường bình thường — Hiện tại an toàn',
+      sev: 'ok',
+      badgeClass: 'ok'
+    };
+  }
+  return {
+    label: '--',
+    detail: 'Chưa có dữ liệu nhiệt độ BMP280',
+    sev: 'none',
+    badgeClass: ''
+  };
+}
+
+function normalizeFall(j) {
+  if (('fall' in j || 'up' in j) && !('temp' in j) && S.fall) delete S.fall.temp;
+  const merged = Object.assign({}, S.fall || {}, j);
+  const rawType = merged.type;
+  if (merged.fall) {
+    j.typeStr = (rawType && rawType !== 'NONE') ? (FALL_TYPE_MAP[rawType] || ('🔴 ' + rawType)) : '🔴 Té ngã';
+  } else {
+    j.typeStr = (merged.fall != null || rawType != null) ? '🟢 Không có' : '--';
+  }
+  j.envStr = getFallEnvInfo(merged).label;
+}
+
 function apply(id, j) {
   if (id === 'pharmacy') normalizePharmacy(j);
+  if (id === 'fall') normalizeFall(j);
   const d = S[id] = Object.assign(S[id] || {}, j);
   seen[id] = Date.now(); agg(id, j);
   for (const k in j) {
@@ -1333,7 +1437,10 @@ function renderBeds() {
     const stCls = worst ? worst : (anyOn ? 'ok' : '');
     const metrics = devs.slice(0, 2).map(id => {
       const d = S[id] || {};
-      return N[id].m.slice(0, 2).map(x => `<div class="mt">${x[1]}<b>${fmt(x, d[x[0]])}</b></div>`).join('');
+      const pick = id === 'fall'
+        ? N[id].m.filter(x => ['fall', 'typeStr', 'envStr', 'temp'].includes(x[0]))
+        : N[id].m.slice(0, 2);
+      return pick.map(x => `<div class="mt">${x[1]}<b>${fmt(x, d[x[0]])}</b></div>`).join('');
     }).join('') || '<div class="mut">Chưa gắn thiết bị</div>';
     return `
       <div class="bed-card ${cls}">
@@ -1379,6 +1486,81 @@ function renderBeds() {
   box.innerHTML = ptCards.concat(areaCards).join('');
 }
 
+function renderFallBoxHtml(showGoBtn) {
+  const d = S.fall || {};
+  const on = online('fall');
+  const hasData = !!(seen.fall || S.fall);
+  const env = getFallEnvInfo(d);
+  const hasTemp = typeof d.temp === 'number' && !isNaN(d.temp);
+
+  let boxCls = 'fall-box';
+  let stBadge = '<span class="badge">Chưa có dữ liệu</span>';
+  if (!on) {
+    boxCls += ' off';
+    if (hasData) stBadge = '<span class="badge warn">Offline (dữ liệu cũ)</span>';
+  } else if (d.fall) {
+    boxCls += ' alarm';
+    stBadge = '<span class="badge p1">🚨 ĐANG BÁO ĐỘNG TÉ NGÃ</span>';
+  } else if (env.sev === 'hot') {
+    boxCls += ' hot';
+    stBadge = '<span class="badge warn">☀️ An toàn (Ngoài nắng)</span>';
+  } else if (env.sev === 'cold') {
+    boxCls += ' cold';
+    stBadge = '<span class="badge warn">❄️ An toàn (Trời lạnh)</span>';
+  } else {
+    stBadge = '<span class="badge ok">✔ An toàn</span>';
+  }
+
+  const typeVal = !hasData ? '--' : (d.typeStr || (d.fall ? '🔴 Té ngã' : '🟢 Không có'));
+  const typeSub = !hasData
+    ? 'Chờ dữ liệu từ ESP32 (node fall)'
+    : (d.fall
+      ? `Góc nghiêng ghi nhận: ${d.tilt != null ? d.tilt + '°' : '--'} · Còi: ${d.buzzer ? 'Đang kêu' : 'Tắt'}`
+      : `Góc nghiêng hiện tại: ${d.tilt != null ? d.tilt + '°' : '--'} · Giường: ${d.bed === 1 ? 'Có người' : (d.bed === 0 ? 'Trống' : '--')}`);
+
+  const tempVal = hasTemp ? `${d.temp.toFixed(1)} °C` : '--';
+  const tempSub = !hasTemp
+    ? 'Chưa đọc được cảm biến BMP280'
+    : (d.temp >= FALL_TEMP_HIGH
+      ? `Nắng nóng (≥ ${FALL_TEMP_HIGH}°C)`
+      : (d.temp < FALL_TEMP_LOW ? `Trời lạnh (< ${FALL_TEMP_LOW}°C)` : `Bình thường (${FALL_TEMP_LOW}–${FALL_TEMP_HIGH}°C)`));
+
+  const offBtn = (d.fall || d.buzzer)
+    ? `<button class="btn-sm btn-danger" ${can('ctl') ? '' : 'disabled'} onclick="cmd('fall','OFF',this)">🔇 Tắt còi &amp; Reset</button>`
+    : '';
+  const goBtn = showGoBtn
+    ? `<button class="btn-sm g" onclick="go('fall')">Chi tiết node</button>`
+    : '';
+
+  return `
+    <div class="${boxCls}">
+      <div class="fall-box-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <b>🚑 Kiểu té &amp; Môi trường ngoài trời (Node fall)</b>
+          ${stBadge}
+        </div>
+        <div class="row" style="margin:0;gap:6px">${offBtn}${goBtn}</div>
+      </div>
+      <div class="fall-box-grid">
+        <div class="fall-item">
+          <span class="lbl">Kiểu té ngã</span>
+          <b class="val">${esc(typeVal)}</b>
+          <small class="sub">${esc(typeSub)}</small>
+        </div>
+        <div class="fall-item">
+          <span class="lbl">Môi trường té</span>
+          <b class="val">${esc(hasData ? env.label : '--')}</b>
+          <small class="sub">${esc(hasData ? env.detail : 'Chờ dữ liệu từ ESP32')}</small>
+        </div>
+        <div class="fall-item">
+          <span class="lbl">Nhiệt độ ngoài trời (BMP280)</span>
+          <b class="val">${esc(tempVal)}</b>
+          <small class="sub">${esc(tempSub)}</small>
+        </div>
+      </div>
+    </div>`;
+}
+
 function rOv() {
   const active = Object.values(ACT);
   const p1 = active.filter(a => normSev(a.sev) === 'p1').length;
@@ -1394,14 +1576,18 @@ function rOv() {
 
   const on = IDS.filter(online).length;
   const comp = getMedCompliance();
+  const outTemp = S.fall?.temp != null ? `${S.fall.temp.toFixed(1)}°C` : '--';
   const K = [
     ['Cảnh báo chưa xử lý', ALERTS.filter(a => !a.ack).length],
     ['ESP32 online', on + '/4'],
     ['Tủ thuốc (T / H)', (S.pharmacy?.temp != null ? S.pharmacy.temp.toFixed(1) + '°C' : '--') + ' / ' + (S.pharmacy?.hum != null ? S.pharmacy.hum.toFixed(0) + '%' : '--')],
     ['Tuân thủ thuốc', comp.due ? `${comp.pct}% (${comp.taken}/${comp.due})` : (S.pharmacy?.taken ?? '--')],
+    ['Nhiệt độ ngoài trời', outTemp],
     ['Cầu nối 24/7', bridgeOn() ? 'Online' : 'Tắt']
   ];
   $('#ov-k').innerHTML = K.map(k => `<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('');
+  const ovFall = $('#ov-fall');
+  if (ovFall) ovFall.innerHTML = renderFallBoxHtml(true);
   renderBeds();
   $('#ov-e').innerHTML = EV.slice(0, 8).map(e => `<div class="${e.type}">${fT(e.t)} — ${esc(e.text)}</div>`).join('') || '<div>Chưa có sự kiện</div>';
 }
@@ -1409,6 +1595,10 @@ function rOv() {
 function rNode(id) {
   const d = S[id] || {}, o = N[id], worst = worstSevForNode(id);
   o.m.forEach(x => { const el = $(`#v-${id}-${x[0]}`); if (el) el.textContent = fmt(x, d[x[0]]); });
+  if (id === 'fall') {
+    const fc = $('#fall-detail-card');
+    if (fc) fc.innerHTML = renderFallBoxHtml(false);
+  }
   const b = $('#b-' + id);
   b.textContent = !online(id) ? 'offline' : (worst ? SEV_LABEL[worst] : 'ổn định');
   b.className = 'badge ' + (!online(id) ? '' : (worst ? worst : 'ok'));
