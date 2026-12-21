@@ -54,7 +54,23 @@ const FALL_TYPE_PLAIN = {
   'TE NGA': 'Té ngã'
 };
 
-const NON_CHART_KEYS = new Set(['last', 'rtcStr', 'tempStatusStr', 'typeStr', 'envStr']);
+const AIR_LV_MAP = ['🟢 Tốt', '🟡 Trung bình', '🔴 Ô nhiễm'];
+const DUAL_ALERT_MAP = {
+  0: '🟢 Bình thường',
+  1: '🔴 Thiếu khí (SpO₂ < 94% + MQ-135 xấu)',
+  2: '🟠 Phòng nóng ẩm + Sinh hiệu bất thường'
+};
+const GW_PRI_MAP = {
+  1: { text: '🚨 Mức 1: Khẩn cấp té ngã', cls: 'p1', box: 'alarm' },
+  2: { text: '🔴 Mức 2: Nguy hiểm / Kép', cls: 'p1', box: 'alarm' },
+  3: { text: '🟡 Mức 3: Nhắc nhở / Sai giờ', cls: 'warn', box: 'hot' },
+  4: { text: '🟢 Mức 4: Bình thường', cls: 'ok', box: '' }
+};
+
+const NON_CHART_KEYS = new Set([
+  'last', 'rtcStr', 'tempStatusStr', 'typeStr', 'envStr',
+  'airStr', 'fingerStr', 'extraOpenStr', 'dualStr'
+]);
 
 const normSev = s => (s === 'p1' || s === 'crit') ? 'p1' : (s === 'p2' ? 'p2' : 'p3');
 const SEV_ORDER = { p1: 0, p2: 1, p3: 2 };
@@ -67,13 +83,15 @@ const N = {
     m: [
       ['temp', 'Nhiệt độ', '°C', 1],
       ['hum', 'Độ ẩm', '%', 0],
-      ['co2', 'CO₂', 'ppm', 0],
+      ['co2', 'CO₂ / MQ-135', 'ppm', 0],
+      ['airStr', 'Chất lượng khí'],
       ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']]
     ],
     k: 'fan', c: [['Bật quạt', 'ON'], ['Tắt quạt', 'OFF']],
     r: d => [
       (d.temp != null && (d.temp > TH.rTmax || d.temp < TH.rTmin)) && ['Nhiệt độ phòng bất thường', 'p3'],
-      (d.co2 != null && d.co2 > TH.co2) && ['CO₂ cao', 'p3']
+      (d.air_lv === 2) && ['Không khí phòng ô nhiễm nặng (MQ-135)!', 'p2'],
+      (d.air_lv !== 2 && d.co2 != null && d.co2 > TH.co2) && ['CO₂ / Khí phòng cao', 'p3']
     ]
   },
   vitals: {
@@ -81,7 +99,8 @@ const N = {
     m: [
       ['hr', 'Nhịp tim', 'bpm', 0],
       ['spo2', 'SpO₂', '%', 0],
-      ['temp', 'Thân nhiệt', '°C', 1]
+      ['temp', 'Thân nhiệt', '°C', 1],
+      ['fingerStr', 'Cảm biến tay']
     ],
     k: 'buzzer', c: [['Bật còi', 'ON'], ['Tắt còi', 'OFF']],
     r: d => [
@@ -121,13 +140,19 @@ const N = {
       ['led', 'Đèn & Còi tủ', '', 0, LED_ST],
       ['taken', 'Lượt lấy hôm nay', '', 0],
       ['rtcStr', 'Giờ RTC tủ thuốc'],
-      ['tempStatusStr', 'Trạng thái DHT11']
+      ['tempStatusStr', 'Trạng thái DHT11'],
+      ['extraOpenStr', 'An toàn mở hộp'],
+      ['dualStr', 'Chẩn đoán kép']
     ],
     k: 'buzzer', c: [['Nhắc uống ngay', 'ON'], ['Tắt còi nhắc', 'OFF']],
     r: d => [
       (d.temp != null && (d.temp > TH.pTmax || d.temp < TH.pTmin)) && ['Nhiệt độ tủ thuốc ngoài ngưỡng GSP', 'p2'],
       (d.medSt === 3) && ['Bệnh nhân quá 10 phút chưa lấy thuốc!', 'p2'],
+      (d.extra_open === 1) && ['Lấy thuốc sai giờ / Nguy cơ quá liều!', 'p2'],
+      (d.dual === 1) && ['Chẩn đoán kép (ESP1+ESP2): Thiếu khí/ô nhiễm, cần mở cửa gió!', 'p1'],
+      (d.dual === 2) && ['Chẩn đoán kép (ESP1+ESP2): Phòng nóng ẩm + Sinh hiệu bất thường!', 'p2'],
       (d.hum != null && d.hum > TH.pHmax) && ['Độ ẩm tủ thuốc vượt ngưỡng', 'p3'],
+      (d.cap_open === 1) && ['Quên đóng nắp / Che IR quá 2 phút', 'p3'],
       (d.medSt === 1) && ['Đang nhắc đến giờ uống thuốc', 'p3']
     ]
   }
@@ -911,12 +936,13 @@ IDS.forEach(id => {
       </table>
       <div class="mut" style="margin-top:8px">Đèn vàng sáng trước 30 phút • Đèn đỏ + còi kêu đúng giờ tối đa 10 phút • Đưa tay vào cảm biến IR để xác nhận đã lấy thuốc.</div>
     </div>` : (id === 'fall' ? `<div id="fall-detail-card"></div>` : '');
+  const gwPharmCard = id === 'pharmacy' ? `<div id="pharm-gw-card"></div>` : '';
 
   $('#node-pages').insertAdjacentHTML('beforeend', `
     <section id="p-${id}">
       <h2>${o.ic} ${o.n} <span class="badge" id="b-${id}">offline</span></h2>
       <div class="grid" id="t-${id}">${o.m.map(x => `<div class="card kpi"><span>${x[1]}</span><b id="v-${id}-${x[0]}">--</b></div>`).join('')}</div>
-      ${extraCard}
+      ${gwPharmCard}${extraCard}
       <div class="card">
         <div class="row"><select id="ms-${id}" onchange="rNode('${id}')">${nm}</select><span class="mut">Biểu đồ 60 điểm gần nhất (di chuột để xem chi tiết)</span></div>
         <canvas id="cv-${id}"></canvas>
@@ -1066,7 +1092,28 @@ function clAlert(k) {
   ev(`✔ ${N[r.id].n}: hết "${r.msg}"`, 'ok');
 }
 
+function normalizeRoom(j) {
+  if (('up' in j || 'co2' in j) && S.room) {
+    if (!('temp' in j)) delete S.room.temp;
+    if (!('hum' in j)) delete S.room.hum;
+  }
+  if (j.air_lv != null) j.airStr = AIR_LV_MAP[j.air_lv] || '--';
+}
+
+function normalizeVitals(j) {
+  if (('finger' in j || 'up' in j) && S.vitals) {
+    if (!('hr' in j)) delete S.vitals.hr;
+    if (!('spo2' in j)) delete S.vitals.spo2;
+    if (!('temp' in j)) delete S.vitals.temp;
+  }
+  if ('finger' in j) j.fingerStr = j.finger ? '🟢 Đã đặt tay' : '⚪ Chưa đặt tay';
+}
+
 function normalizePharmacy(j) {
+  if (('medSt' in j || 'up' in j) && S.pharmacy) {
+    if (!('temp' in j)) delete S.pharmacy.temp;
+    if (!('hum' in j)) delete S.pharmacy.hum;
+  }
   if (j.medication_status != null && j.medSt == null) j.medSt = j.medication_status;
   if (j.ir_detected != null && j.ir == null) j.ir = j.ir_detected ? 1 : 0;
   if (j.led_status != null && j.led == null) j.led = j.led_status;
@@ -1075,6 +1122,14 @@ function normalizePharmacy(j) {
   }
   if (j.temp_status != null) {
     j.tempStatusStr = TEMP_STATUS_MAP[j.temp_status] || String(j.temp_status);
+  }
+  if ('extra_open' in j || 'cap_open' in j) {
+    if (j.extra_open === 1) j.extraOpenStr = '🔴 Lấy sai giờ / Quá liều!';
+    else if (j.cap_open === 1) j.extraOpenStr = '🟡 Quên đóng nắp (>2p)';
+    else j.extraOpenStr = '🟢 Bình thường';
+  }
+  if ('dual' in j) {
+    j.dualStr = DUAL_ALERT_MAP[j.dual] || '🟢 Bình thường';
   }
   if (j.medSt === 2 && lastMedSt !== 2) {
     if (j.taken == null) j.taken = (S.pharmacy?.taken || 0) + 1;
@@ -1155,6 +1210,8 @@ function normalizeFall(j) {
 }
 
 function apply(id, j) {
+  if (id === 'room') normalizeRoom(j);
+  if (id === 'vitals') normalizeVitals(j);
   if (id === 'pharmacy') normalizePharmacy(j);
   if (id === 'fall') normalizeFall(j);
   const d = S[id] = Object.assign(S[id] || {}, j);
@@ -1561,6 +1618,55 @@ function renderFallBoxHtml(showGoBtn) {
     </div>`;
 }
 
+function renderGatewayBoxHtml() {
+  const d = S.pharmacy || {};
+  if (d.sys_pri == null) return '';
+
+  const pri = GW_PRI_MAP[d.sys_pri] || GW_PRI_MAP[4];
+  const mask = d.nodes_mask || 0;
+  const n1 = (mask & 1) !== 0, n2 = (mask & 2) !== 0, n3 = (mask & 4) !== 0;
+  const nodePill = (lbl, ok) => `<span class="badge ${ok ? 'ok' : 'bad'}">${lbl}: ${ok ? 'ESP-NOW OK' : 'Offline'}</span>`;
+
+  const boxCls = 'fall-box' + (pri.box ? ' ' + pri.box : (!online('pharmacy') ? ' off' : ''));
+  const dualTxt = DUAL_ALERT_MAP[d.dual || 0] || '🟢 Bình thường';
+  const extraTxt = d.extra_open === 1
+    ? '🔴 Lấy sai giờ / Nguy cơ quá liều!'
+    : (d.cap_open === 1 ? '🟡 Quên đóng nắp / Che IR > 2p' : '🟢 Bình thường (Giữ IR 4s)');
+  const bannerTxt = d.gw_banner ? String(d.gw_banner) : 'HE THONG AN TOAN';
+
+  const offBtn = (d.extra_open === 1 || d.medSt === 1)
+    ? `<button class="btn-sm btn-danger" ${can('ctl') ? '' : 'disabled'} onclick="cmd('pharmacy','OFF',this)">🔇 Tắt nhắc / Xóa cảnh báo</button>`
+    : '';
+
+  return `
+    <div class="${boxCls}">
+      <div class="fall-box-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <b>🧠 Gateway ESP 4 (Hộp thuốc trung tâm)</b>
+          <span class="badge ${pri.cls}">${pri.text}</span>
+        </div>
+        <div class="gw-nodes">${nodePill('ESP1 Phòng', n1)}${nodePill('ESP2 Sinh hiệu', n2)}${nodePill('ESP3 Té ngã', n3)}${offBtn}</div>
+      </div>
+      <div class="fall-box-grid">
+        <div class="fall-item">
+          <span class="lbl">Điều phối ưu tiên tại chỗ</span>
+          <b class="val">${esc(bannerTxt)}</b>
+          <small class="sub">Giờ RTC gốc: ${esc(d.rtcStr || '--')} · Ưu tiên mức ${d.sys_pri}</small>
+        </div>
+        <div class="fall-item">
+          <span class="lbl">Chẩn đoán kép (ESP 1 + ESP 2)</span>
+          <b class="val">${esc(dualTxt)}</b>
+          <small class="sub">Tự so chéo SpO₂/Thân nhiệt với MQ-135/DHT11 phòng</small>
+        </div>
+        <div class="fall-item">
+          <span class="lbl">An toàn hộp thuốc (IR 4 giây)</span>
+          <b class="val">${esc(extraTxt)}</b>
+          <small class="sub">Đã lấy: ${d.taken ?? 0} · Bỏ lỡ: ${d.missed ?? 0}</small>
+        </div>
+      </div>
+    </div>`;
+}
+
 function rOv() {
   const active = Object.values(ACT);
   const p1 = active.filter(a => normSev(a.sev) === 'p1').length;
@@ -1588,6 +1694,8 @@ function rOv() {
   $('#ov-k').innerHTML = K.map(k => `<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('');
   const ovFall = $('#ov-fall');
   if (ovFall) ovFall.innerHTML = renderFallBoxHtml(true);
+  const ovGw = $('#ov-gw');
+  if (ovGw) ovGw.innerHTML = renderGatewayBoxHtml();
   renderBeds();
   $('#ov-e').innerHTML = EV.slice(0, 8).map(e => `<div class="${e.type}">${fT(e.t)} — ${esc(e.text)}</div>`).join('') || '<div>Chưa có sự kiện</div>';
 }
@@ -1598,6 +1706,10 @@ function rNode(id) {
   if (id === 'fall') {
     const fc = $('#fall-detail-card');
     if (fc) fc.innerHTML = renderFallBoxHtml(false);
+  }
+  if (id === 'pharmacy') {
+    const pgc = $('#pharm-gw-card');
+    if (pgc) pgc.innerHTML = renderGatewayBoxHtml();
   }
   const b = $('#b-' + id);
   b.textContent = !online(id) ? 'offline' : (worst ? SEV_LABEL[worst] : 'ổn định');
