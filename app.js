@@ -58,7 +58,7 @@ const AIR_LV_MAP = ['🟢 Tốt', '🟡 Trung bình', '🔴 Ô nhiễm'];
 
 const NON_CHART_KEYS = new Set([
   'last', 'rtcStr', 'tempStatusStr', 'typeStr', 'envStr',
-  'airStr', 'fingerStr'
+  'airStr', 'fingerStr', 'gspRangeStr'
 ]);
 
 const normSev = s => (s === 'p1' || s === 'crit') ? 'p1' : (s === 'p2' ? 'p2' : 'p3');
@@ -72,9 +72,11 @@ const N = {
     m: [
       ['temp', 'Nhiệt độ', '°C', 1],
       ['hum', 'Độ ẩm', '%', 0],
-      ['co2', 'CO₂ / MQ-135', 'ppm', 0],
+      ['co2', 'MQ-135 (ADC)', '', 0],
+      ['mq_pct', 'Mức khí MQ-135', '%', 0],
       ['airStr', 'Chất lượng khí'],
-      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']]
+      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']],
+      ['buzzer', 'Còi phòng', '', 0, ['Tắt', 'Đang kêu']]
     ],
     k: 'fan', c: [['Bật quạt', 'ON'], ['Tắt quạt', 'OFF']],
     r: d => [
@@ -89,7 +91,8 @@ const N = {
       ['hr', 'Nhịp tim', 'bpm', 0],
       ['spo2', 'SpO₂', '%', 0],
       ['temp', 'Thân nhiệt', '°C', 1],
-      ['fingerStr', 'Cảm biến tay']
+      ['fingerStr', 'Cảm biến tay'],
+      ['buzzer', 'Còi cảnh báo', '', 0, ['Tắt', 'Đang kêu']]
     ],
     k: 'buzzer', c: [['Bật còi', 'ON'], ['Tắt còi', 'OFF']],
     r: d => [
@@ -106,7 +109,8 @@ const N = {
       ['tilt', 'Góc nghiêng', '°', 0],
       ['temp', 'Nhiệt độ ngoài trời', '°C', 1],
       ['typeStr', 'Kiểu té'],
-      ['envStr', 'Môi trường té']
+      ['envStr', 'Môi trường té'],
+      ['buzzer', 'Còi cứu hộ', '', 0, ['Tắt', 'Đang kêu']]
     ],
     k: 'alarm', c: [['Bật còi', 'ON'], ['Tắt còi', 'OFF']],
     r: d => {
@@ -127,9 +131,11 @@ const N = {
       ['medSt', 'Trạng thái uống', '', 0, MED_ST],
       ['ir', 'Cảm biến IR', '', 0, ['Chờ lấy thuốc', 'Đã đưa tay lấy']],
       ['led', 'Đèn & Còi tủ', '', 0, LED_ST],
-      ['taken', 'Lượt lấy hôm nay', '', 0],
+      ['taken', 'Đã lấy hôm nay', '', 0],
+      ['missed', 'Bỏ lỡ hôm nay', '', 0],
       ['rtcStr', 'Giờ RTC tủ thuốc'],
-      ['tempStatusStr', 'Trạng thái DHT11']
+      ['tempStatusStr', 'Trạng thái DHT11'],
+      ['gspRangeStr', 'Ngưỡng GSP trên mạch']
     ],
     k: 'buzzer', c: [['Nhắc uống ngay', 'ON'], ['Tắt còi nhắc', 'OFF']],
     r: d => [
@@ -179,6 +185,15 @@ IDS.forEach(i => { Hist[i] = Hist[i] || {}; CFG[i] = 2; });
 $('#pre').value = localStorage.hpre || '';
 $('#muser').value = localStorage.hmuser || '';
 $('#sh-note').value = localStorage.hShNote || '';
+if (localStorage.hTheme) document.documentElement.dataset.theme = localStorage.hTheme;
+
+function toggleTheme() {
+  const isLight = document.documentElement.dataset.theme === 'light' ||
+    (!document.documentElement.dataset.theme && window.matchMedia?.('(prefers-color-scheme: light)')?.matches);
+  const next = isLight ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  localStorage.hTheme = next;
+}
 
 // ==================================================
 // 2. TIEN ICH CHUNG & AM THANH PHAN BIET CAP DO
@@ -1126,6 +1141,9 @@ function normalizePharmacy(j) {
   if (j.temp_status != null) {
     j.tempStatusStr = TEMP_STATUS_MAP[j.temp_status] || String(j.temp_status);
   }
+  if (j.temp_min != null && j.temp_max != null) {
+    j.gspRangeStr = `${(+j.temp_min).toFixed(1)}–${(+j.temp_max).toFixed(1)}°C · ≤${j.hum_max != null ? (+j.hum_max).toFixed(0) : 75}%`;
+  }
   if (j.medSt != null) {
     if (j.medSt === 2 && lastMedSt !== 2) {
       if (j.taken == null) j.taken = (S.pharmacy?.taken || 0) + 1;
@@ -1195,6 +1213,8 @@ function getFallEnvInfo(d) {
 }
 
 function normalizeFall(j) {
+  if (j.fall_type != null && j.type == null) j.type = j.fall_type;
+  if (j.alarm != null && j.buzzer == null) j.buzzer = j.alarm;
   if (('fall' in j || 'up' in j) && !('temp' in j) && S.fall) delete S.fall.temp;
   const merged = Object.assign({}, S.fall || {}, j);
   const rawType = merged.type;
@@ -1420,12 +1440,24 @@ function drawC(cv, pts, col, thKeys, hoverX) {
 function render() {
   const unack = ALERTS.filter(a => !a.ack).length;
   $('#nb').textContent = unack; $('#nb').style.display = unack ? '' : 'none';
+  renderNodePills();
   if (page === 'overview') rOv();
   else if (N[page]) rNode(page);
   else if (page === 'alerts') { if (ver !== shown) alT(); }
   else if (page === 'patients') ptD();
   else if (page === 'devices') dvU();
   else if (page === 'shift') rSh();
+}
+
+function renderNodePills() {
+  const box = $('#node-pills'); if (!box) return;
+  const shortN = { room: 'Phòng', vitals: 'Sinh hiệu', fall: 'Té ngã', pharmacy: 'Tủ thuốc' };
+  box.innerHTML = IDS.map(id => {
+    const on = online(id), w = worstSevForNode(id);
+    const cls = w ? `al-${w}` : (on ? 'on' : '');
+    const title = `${N[id].n}: ${on ? (w ? SEV_LABEL[w] : 'Online') : 'Offline'}`;
+    return `<span class="node-pill ${cls}" onclick="go('${id}')" title="${esc(title)}"><span class="p-dot"></span>${N[id].ic} ${shortN[id]}</span>`;
+  }).join('');
 }
 
 function worstSevForNode(id) {
@@ -1621,6 +1653,78 @@ function renderFallBoxHtml(showGoBtn) {
     </div>`;
 }
 
+function getNextDoseText() {
+  if (!MED_SCH.length) return '--';
+  const now = new Date(), cur = now.getHours() * 60 + now.getMinutes();
+  let next = MED_SCH.find(x => (x.h * 60 + x.m) >= cur);
+  let diff = next ? ((next.h * 60 + next.m) - cur) : ((1440 - cur) + (MED_SCH[0].h * 60 + MED_SCH[0].m));
+  if (!next) next = MED_SCH[0];
+  const h = Math.floor(diff / 60), m = diff % 60;
+  return `${pad2(next.h)}:${pad2(next.m)} (còn ${h ? h + 'h ' : ''}${m}p)`;
+}
+
+function renderOverviewNodes() {
+  const box = $('#ov-nodes'); if (!box) return;
+  const ctlDis = can('ctl') ? '' : 'disabled';
+  box.innerHTML = IDS.map(id => {
+    const o = N[id], d = S[id] || {}, on = online(id), w = worstSevForNode(id);
+    const cls = w ? `al-${w}` : (on ? '' : 'off');
+    const stText = !on ? 'offline' : (w ? SEV_SHORT[w] : 'online');
+    const stCls = !on ? '' : (w ? w : 'ok');
+
+    let body = '';
+    if (id === 'room') {
+      const pct = d.mq_pct != null ? Math.min(100, Math.max(0, d.mq_pct)) : 0;
+      const lv = d.air_lv ?? 0;
+      const mqVal = d.co2 != null ? `${d.co2}${d.mq_pct != null ? ' (' + d.mq_pct + '%)' : ''}` : '--';
+      body = `
+        <div class="mt">Nhiệt độ / Độ ẩm<b>${d.temp != null ? d.temp.toFixed(1) + '°C' : '--'} · ${d.hum != null ? d.hum.toFixed(0) + '%' : '--'}</b></div>
+        <div class="mt">MQ-135<b>${mqVal}</b></div>
+        <div class="air-bar"><div class="air-fill lv${lv}" style="width:${d.mq_pct != null ? pct : 0}%"></div></div>
+        <div class="mt">Không khí<b>${esc(d.airStr || '--')}</b></div>
+        <div class="mt">Quạt / Còi<b>${d.fan ? 'Bật' : (d.fan === 0 ? 'Tắt' : '--')} / ${d.buzzer ? 'Kêu' : (d.buzzer === 0 ? 'Tắt' : '--')}</b></div>`;
+    } else if (id === 'vitals') {
+      body = `
+        <div class="mt">Nhịp tim / SpO₂<b>${d.hr != null ? d.hr + ' bpm' : '--'} · ${d.spo2 != null ? d.spo2 + '%' : '--'}</b></div>
+        <div class="mt">Thân nhiệt<b>${d.temp != null ? d.temp.toFixed(1) + ' °C' : '--'}</b></div>
+        <div class="mt">Cảm biến tay<b>${esc(d.fingerStr || '--')}</b></div>
+        <div class="mt">Còi cảnh báo<b>${d.buzzer ? '🔴 Đang kêu' : (d.buzzer === 0 ? 'Tắt' : '--')}</b></div>`;
+    } else if (id === 'fall') {
+      const env = getFallEnvInfo(d);
+      body = `
+        <div class="mt">Trạng thái<b>${d.fall ? '🚨 TÉ NGÃ!' : (d.fall === 0 ? '🟢 An toàn' : '--')}</b></div>
+        <div class="mt">Kiểu té / Góc<b>${esc(d.typeStr || '--')} · ${d.tilt != null ? d.tilt + '°' : '--'}</b></div>
+        <div class="mt">Môi trường<b>${esc(seen.fall || S.fall ? env.label : '--')}</b></div>
+        <div class="mt">Ngoài trời (BMP280)<b>${d.temp != null ? d.temp.toFixed(1) + ' °C' : '--'}</b></div>`;
+    } else if (id === 'pharmacy') {
+      const ledCls = d.led === 1 ? 'r' : (d.led === 2 ? 'y' : (d.led === 3 ? 'g' : ''));
+      const ledTxt = LED_ST[d.led] || '--';
+      body = `
+        <div class="mt">Tủ thuốc (T / H)<b>${d.temp != null ? d.temp.toFixed(1) + '°C' : '--'} · ${d.hum != null ? d.hum.toFixed(1) + '%' : '--'}</b></div>
+        <div class="mt">Giờ RTC / Cữ kế<b>${esc(d.rtcStr || '--')} · ${esc(getNextDoseText())}</b></div>
+        <div class="mt">Uống thuốc<b>${MED_ST[d.medSt] || '--'}</b></div>
+        <div class="mt">Lấy / Bỏ lỡ / LED<b>${d.taken ?? '--'} / ${d.missed ?? '--'} · ${ledCls ? `<span class="led-dot ${ledCls}"></span>` : ''}${esc(ledTxt.replace(/^[^\s]+\s/, ''))}</b></div>`;
+    }
+
+    const cmds = o.c.map((b, i) => `<button class="btn-sm ${i ? 'g' : ''}" ${ctlDis} onclick="cmd('${id}','${b[1]}',this)">${b[0]}</button>`).join('');
+    return `
+      <div class="node-card ${cls}">
+        <div class="node-head">
+          <div>
+            <div class="node-title">${o.ic} ${o.n}</div>
+            <div class="node-sub">📶 ${esc(fRssi(d.rssi))} · ⏱ ${fUp(d.up)}</div>
+          </div>
+          <span class="badge ${stCls}">${stText}</span>
+        </div>
+        <div class="node-body">${body}</div>
+        <div class="node-foot">
+          <div class="node-actions">${cmds}</div>
+          <button class="btn-sm g" onclick="go('${id}')">Chi tiết →</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
 function rOv() {
   const active = Object.values(ACT);
   const p1 = active.filter(a => normSev(a.sev) === 'p1').length;
@@ -1650,7 +1754,8 @@ function rOv() {
   ];
   $('#ov-k').innerHTML = K.map(k => `<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('');
   const ovFall = $('#ov-fall');
-  if (ovFall) ovFall.innerHTML = renderFallBoxHtml(true);
+  if (ovFall) ovFall.innerHTML = S.fall?.fall ? renderFallBoxHtml(true) : '';
+  renderOverviewNodes();
   renderBeds();
   $('#ov-e').innerHTML = EV.slice(0, 8).map(e => `<div class="${e.type}">${fT(e.t)} — ${esc(e.text)}</div>`).join('') || '<div>Chưa có sự kiện</div>';
 }

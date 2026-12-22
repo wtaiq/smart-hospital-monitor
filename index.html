@@ -91,8 +91,10 @@
     <input id="muser" placeholder="MQTT User" style="width:90px" title="Tùy chọn: Username Broker">
     <input id="mpass" type="password" placeholder="MQTT Pass" style="width:90px" title="Tùy chọn: Password Broker">
     <button id="conn">Kết nối</button>
+    <div id="node-pills" class="node-pills"></div>
     <label class="mut"><input type="checkbox" id="snd" checked onchange="savePrefs()"> Còi</label>
     <label class="mut"><input type="checkbox" id="aol" checked onchange="savePrefs()"> Tự đăng xuất 15’</label>
+    <button type="button" class="g btn-sm" id="btn-theme" onclick="toggleTheme()" title="Đổi giao diện Sáng / Tối">🌓</button>
     <span class="sp"></span>
     <span id="wr-badge" class="badge" title="Chỉ 1 máy ghi chính đẩy số đo lên Firestore để tránh trùng lặp">Chế độ xem</span>
     <span id="st" class="badge">Chưa kết nối</span>
@@ -105,6 +107,8 @@
       <div id="triage-list" class="triage-list"></div>
       <div class="grid" id="ov-k"></div>
       <div id="ov-fall"></div>
+      <h3>📡 4 ESP32 Thời Gian Thực</h3>
+      <div class="node-grid" id="ov-nodes"></div>
       <h3>🛏 Sơ đồ giường bệnh &amp; khu vực IoT</h3>
       <div class="bed-grid" id="ov-beds"></div>
       <div class="card">
