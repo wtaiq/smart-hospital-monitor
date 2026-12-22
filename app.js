@@ -55,21 +55,10 @@ const FALL_TYPE_PLAIN = {
 };
 
 const AIR_LV_MAP = ['🟢 Tốt', '🟡 Trung bình', '🔴 Ô nhiễm'];
-const DUAL_ALERT_MAP = {
-  0: '🟢 Bình thường',
-  1: '🔴 Thiếu khí (SpO₂ < 94% + MQ-135 xấu)',
-  2: '🟠 Phòng nóng ẩm + Sinh hiệu bất thường'
-};
-const GW_PRI_MAP = {
-  1: { text: '🚨 Mức 1: Khẩn cấp té ngã', cls: 'p1', box: 'alarm' },
-  2: { text: '🔴 Mức 2: Nguy hiểm / Kép', cls: 'p1', box: 'alarm' },
-  3: { text: '🟡 Mức 3: Nhắc nhở / Sai giờ', cls: 'warn', box: 'hot' },
-  4: { text: '🟢 Mức 4: Bình thường', cls: 'ok', box: '' }
-};
 
 const NON_CHART_KEYS = new Set([
   'last', 'rtcStr', 'tempStatusStr', 'typeStr', 'envStr',
-  'airStr', 'fingerStr', 'extraOpenStr', 'dualStr'
+  'airStr', 'fingerStr'
 ]);
 
 const normSev = s => (s === 'p1' || s === 'crit') ? 'p1' : (s === 'p2' ? 'p2' : 'p3');
@@ -85,13 +74,10 @@ const N = {
       ['hum', 'Độ ẩm', '%', 0],
       ['co2', 'CO₂ / MQ-135', 'ppm', 0],
       ['airStr', 'Chất lượng khí'],
-      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']],
-      ['dualStr', 'Chẩn đoán kép']
+      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']]
     ],
     k: 'fan', c: [['Bật quạt', 'ON'], ['Tắt quạt', 'OFF']],
     r: d => [
-      (d.dual === 1) && ['Chẩn đoán kép (ESP1+ESP2): Thiếu khí/ô nhiễm, cần mở cửa gió!', 'p1'],
-      (d.dual === 2) && ['Chẩn đoán kép (ESP1+ESP2): Phòng nóng ẩm + Sinh hiệu bất thường!', 'p2'],
       (d.temp != null && (d.temp > TH.rTmax || d.temp < TH.rTmin)) && ['Nhiệt độ phòng bất thường', 'p3'],
       (d.air_lv === 2) && ['Không khí phòng ô nhiễm nặng (MQ-135)!', 'p2'],
       (d.air_lv !== 2 && d.co2 != null && d.co2 > TH.co2) && ['CO₂ / Khí phòng cao', 'p3']
@@ -143,16 +129,13 @@ const N = {
       ['led', 'Đèn & Còi tủ', '', 0, LED_ST],
       ['taken', 'Lượt lấy hôm nay', '', 0],
       ['rtcStr', 'Giờ RTC tủ thuốc'],
-      ['tempStatusStr', 'Trạng thái DHT11'],
-      ['extraOpenStr', 'An toàn mở hộp']
+      ['tempStatusStr', 'Trạng thái DHT11']
     ],
     k: 'buzzer', c: [['Nhắc uống ngay', 'ON'], ['Tắt còi nhắc', 'OFF']],
     r: d => [
       (d.temp != null && (d.temp > TH.pTmax || d.temp < TH.pTmin)) && ['Nhiệt độ tủ thuốc ngoài ngưỡng GSP', 'p2'],
       (d.medSt === 3) && ['Bệnh nhân quá 10 phút chưa lấy thuốc!', 'p2'],
-      (d.extra_open === 1) && ['Lấy thuốc sai giờ / Nguy cơ quá liều!', 'p2'],
       (d.hum != null && d.hum > TH.pHmax) && ['Độ ẩm tủ thuốc vượt ngưỡng', 'p3'],
-      (d.cap_open === 1) && ['Quên đóng nắp / Che IR quá 2 phút', 'p3'],
       (d.medSt === 1) && ['Đang nhắc đến giờ uống thuốc', 'p3']
     ]
   }
@@ -167,7 +150,7 @@ const ROLE = {
   blocked: 'Bị khóa'
 };
 
-const S = {}, seen = {}, stat = {}, CFG = {}, ACT = {};
+const S = {}, seen = {}, stat = {}, statAt = {}, statRetain = {}, everOn = {}, CFG = {}, ACT = {};
 let ALERTS = ls('hAL', []);
 let EV = ls('hEV', []);
 let Hist = ls('hHist', {});
@@ -499,6 +482,7 @@ async function route(u, silent) {
     if (x.prefs.pre) $('#pre').value = x.prefs.pre;
   }
   clearInterval(gateT); gateT = 0; $('#gate').style.display = 'none';
+  if (user.uid === u.uid && $('#login').style.display === 'none') return 'in';
   enter({ uid: u.uid, name: x.name, role: x.role });
   return 'in';
 }
@@ -577,7 +561,8 @@ function savePrefs() {
 // 4. MAY GHI CHINH & DANH SACH TRUC TUYEN
 // ==================================================
 let writerInfo = { uid: '', tab: '', name: '', at: 0 }, presenceMap = {};
-const isWriter = () => cloud() && !bridgeOn() && ((writerInfo.uid === user.uid && writerInfo.tab === TAB_ID) || Date.now() - (writerInfo.at || 0) > 120000);
+let writerLoaded = false, bridgeLoaded = false;
+const isWriter = () => cloud() && !bridgeOn() && ((writerInfo.uid === user.uid && writerInfo.tab === TAB_ID) || (writerLoaded && bridgeLoaded && Date.now() - (writerInfo.at || 0) > 120000));
 
 function updateWriterUI() {
   const b = $('#wr-badge'); if (!b) return;
@@ -590,7 +575,7 @@ function updateWriterUI() {
 }
 
 function claimWriter() {
-  if (!cloud() || bridgeOn()) return updateWriterUI();
+  if (!cloud() || bridgeOn() || !writerLoaded || !bridgeLoaded) return updateWriterUI();
   if (!writerInfo.uid || Date.now() - (writerInfo.at || 0) > 120000 || (writerInfo.uid === user.uid && writerInfo.tab === TAB_ID)) {
     writerInfo = { uid: user.uid, tab: TAB_ID, name: user.name, at: Date.now() };
     fs.doc('config/writer').set(writerInfo).catch(() => {});
@@ -655,7 +640,10 @@ function startSync() {
   fs.collection('alerts').orderBy('t', 'desc').limit(200).onSnapshot(q => {
     ALERTS = q.docs.map(d => ({ ...d.data(), docId: d.id, sev: normSev(d.data().sev) }));
     for (const k in ACT) delete ACT[k];
-    ALERTS.filter(a => !a.end).forEach(a => { ACT[a.id + '|' + a.msg] = a; });
+    ALERTS.filter(a => !a.end).forEach(a => {
+      const k = a.id + '|' + a.msg;
+      if (!ACT[k] || a.t > ACT[k].t) ACT[k] = a;
+    });
     ver++; renderCallout(); render();
   }, fsWarn);
   fs.collection('events').orderBy('t', 'desc').limit(300).onSnapshot(q => { EV = q.docs.map(d => d.data()); render(); }, fsWarn);
@@ -666,11 +654,11 @@ function startSync() {
   fs.doc('config/thresholds').onSnapshot(d => { if (d.exists) { TH = Object.assign({}, TH0, d.data()); if (page === 'thresholds') thBuild(); } }, fsWarn);
   fs.doc('config/devices').onSnapshot(d => { if (d.exists) { Object.assign(CFG, d.data()); if (page === 'devices') dvBuild(); } }, fsWarn);
   fs.doc('config/medSchedule').onSnapshot(d => { if (d.exists && Array.isArray(d.data().list)) { MED_SCH = d.data().list; localStorage.hMedSch = JSON.stringify(MED_SCH); medSchBuild(); } }, fsWarn);
-  fs.doc('config/writer').onSnapshot(d => { if (d.exists) { writerInfo = d.data(); renderPresence(); } }, fsWarn);
+  fs.doc('config/writer').onSnapshot(d => { writerLoaded = true; if (d.exists) writerInfo = d.data(); claimWriter(); renderPresence(); }, fsWarn);
   fs.doc('config/presence').onSnapshot(d => { if (d.exists) { presenceMap = d.data() || {}; renderPresence(); } }, fsWarn);
-  fs.doc('config/bridge').onSnapshot(d => { bridgeAt = d.exists ? (d.data().lastSeen || 0) : 0; renderPresence(); }, fsWarn);
+  fs.doc('config/bridge').onSnapshot(d => { bridgeLoaded = true; bridgeAt = d.exists ? (d.data().lastSeen || 0) : 0; claimWriter(); renderPresence(); }, fsWarn);
   fs.doc('config/shift').onSnapshot(d => { if (d.exists) { const x = d.data(); if (x.start) shiftStart = x.start; if (x.note != null && document.activeElement !== $('#sh-note')) $('#sh-note').value = x.note; } }, fsWarn);
-  claimWriter(); beatPresence();
+  beatPresence();
 }
 
 const AG = {};
@@ -936,13 +924,12 @@ IDS.forEach(id => {
       </table>
       <div class="mut" style="margin-top:8px">Đèn vàng sáng trước 30 phút • Đèn đỏ + còi kêu đúng giờ tối đa 10 phút • Đưa tay vào cảm biến IR để xác nhận đã lấy thuốc.</div>
     </div>` : (id === 'fall' ? `<div id="fall-detail-card"></div>` : '');
-  const gwRoomCard = id === 'room' ? `<div id="room-gw-card"></div>` : '';
 
   $('#node-pages').insertAdjacentHTML('beforeend', `
     <section id="p-${id}">
       <h2>${o.ic} ${o.n} <span class="badge" id="b-${id}">offline</span></h2>
       <div class="grid" id="t-${id}">${o.m.map(x => `<div class="card kpi"><span>${x[1]}</span><b id="v-${id}-${x[0]}">--</b></div>`).join('')}</div>
-      ${gwRoomCard}${extraCard}
+      ${extraCard}
       <div class="card">
         <div class="row"><select id="ms-${id}" onchange="rNode('${id}')">${nm}</select><span class="mut">Biểu đồ 60 điểm gần nhất (di chuột để xem chi tiết)</span></div>
         <canvas id="cv-${id}"></canvas>
@@ -1037,6 +1024,8 @@ function addMedDose() {
   if (!can('ctl')) return toast('Khách không được chỉnh lịch uống thuốc');
   const tv = $('#med-new-time').value; if (!tv) return toast('Chọn giờ uống thuốc');
   const [h, m] = tv.split(':').map(Number);
+  if (MED_SCH.some(x => x.h === h && x.m === m)) return toast(`Khung giờ ${pad2(h)}:${pad2(m)} đã tồn tại`);
+  if (MED_SCH.length >= 10) return toast('Tối đa 10 cữ uống mỗi ngày');
   const drug = $('#med-new-drug').value.trim() || `Cữ ${pad2(h)}:${pad2(m)}`;
   MED_SCH.push({ h, m, drug });
   $('#med-new-drug').value = '';
@@ -1050,6 +1039,7 @@ function delMedDose(i) {
 }
 
 function syncMedSch(notify) {
+  MED_SCH.sort((a, b) => (a.h * 60 + a.m) - (b.h * 60 + b.m));
   localStorage.hMedSch = JSON.stringify(MED_SCH);
   cSet('config/medSchedule', { list: MED_SCH });
   sendCfg('pharmacy');
@@ -1063,7 +1053,12 @@ function syncMedSch(notify) {
 // ==================================================
 // 9. DU LIEU, CANH BAO TRIAGE & DIEU PHOI TOI GIAN
 // ==================================================
-const online = id => stat[id] === 'online' || (seen[id] && Date.now() - seen[id] < Math.max(15000, (CFG[id] || 2) * 2500));
+const online = id => {
+  if (stat[id] === 'offline' && (!seen[id] || (statAt[id] || 0) >= seen[id])) return false;
+  const ttl = Math.max(15000, (CFG[id] || 2) * 3000);
+  if (seen[id] && Date.now() - seen[id] < ttl) return true;
+  return stat[id] === 'online' && !statRetain[id] && !!statAt[id] && (Date.now() - statAt[id] < ttl);
+};
 
 function mkAlert(id, msg, sev) {
   const k = id + '|' + msg; if (ACT[k]) return;
@@ -1072,10 +1067,10 @@ function mkAlert(id, msg, sev) {
   const r = {
     t, id, msg, sev: lv, ack: null, end: null,
     assignedTo: null, assignedBy: null, assignedAt: null, dispatchNote: '', dispatchAck: false,
-    docId: id + '_' + hh(msg) + '_' + Math.floor(t / 60000)
+    docId: id + '_' + hh(msg) + '_' + t
   };
   ALERTS.unshift(r);
-  if (isWriter()) cSet('alerts/' + r.docId, { t, id, msg, sev: lv, end: null });
+  if (isWriter()) cSet('alerts/' + r.docId, { t, id, msg, sev: lv, end: null, ack: null });
   if (ALERTS.length > 300) ALERTS.pop();
   ACT[k] = r; ver++;
   const icon = lv === 'p1' ? '🔴' : (lv === 'p2' ? '🟠' : '🟡');
@@ -1086,8 +1081,13 @@ function mkAlert(id, msg, sev) {
 
 function clAlert(k) {
   const r = ACT[k]; if (!r) return;
-  r.end = Date.now();
-  if (isWriter()) cSet('alerts/' + r.docId, { end: r.end });
+  const end = Date.now();
+  ALERTS.forEach(a => {
+    if (!a.end && (a.id + '|' + a.msg) === k) {
+      a.end = end;
+      if (isWriter()) cSet('alerts/' + a.docId, { end });
+    }
+  });
   delete ACT[k]; ver++;
   ev(`✔ ${N[r.id].n}: hết "${r.msg}"`, 'ok');
 }
@@ -1098,7 +1098,6 @@ function normalizeRoom(j) {
     if (!('hum' in j)) delete S.room.hum;
   }
   if (j.air_lv != null) j.airStr = AIR_LV_MAP[j.air_lv] || '--';
-  if ('dual' in j) j.dualStr = DUAL_ALERT_MAP[j.dual] || '🟢 Bình thường';
 }
 
 function normalizeVitals(j) {
@@ -1108,6 +1107,9 @@ function normalizeVitals(j) {
     if (!('temp' in j)) delete S.vitals.temp;
   }
   if ('finger' in j) j.fingerStr = j.finger ? '🟢 Đã đặt tay' : '⚪ Chưa đặt tay';
+  else if ('hr' in j || 'spo2' in j) j.fingerStr = '🟢 Đang đo';
+  else if (j.alarm === 1) j.fingerStr = '⚠️ Chưa đặt tay (>10s)';
+  else if ('up' in j) j.fingerStr = '⚪ Chờ đặt tay';
 }
 
 function normalizePharmacy(j) {
@@ -1124,19 +1126,13 @@ function normalizePharmacy(j) {
   if (j.temp_status != null) {
     j.tempStatusStr = TEMP_STATUS_MAP[j.temp_status] || String(j.temp_status);
   }
-  if ('extra_open' in j || 'cap_open' in j) {
-    if (j.extra_open === 1) j.extraOpenStr = '🔴 Lấy sai giờ / Quá liều!';
-    else if (j.cap_open === 1) j.extraOpenStr = '🟡 Quên đóng nắp (>2p)';
-    else j.extraOpenStr = '🟢 Bình thường';
+  if (j.medSt != null) {
+    if (j.medSt === 2 && lastMedSt !== 2) {
+      if (j.taken == null) j.taken = (S.pharmacy?.taken || 0) + 1;
+      ev('💊 Bệnh nhân đã đưa tay lấy thuốc đúng giờ (IR xác nhận)', 'med');
+    }
+    lastMedSt = j.medSt;
   }
-  if ('dual' in j) {
-    j.dualStr = DUAL_ALERT_MAP[j.dual] || '🟢 Bình thường';
-  }
-  if (j.medSt === 2 && lastMedSt !== 2) {
-    if (j.taken == null) j.taken = (S.pharmacy?.taken || 0) + 1;
-    ev('💊 Bệnh nhân đã đưa tay lấy thuốc đúng giờ (IR xác nhận)', 'med');
-  }
-  lastMedSt = j.medSt;
 }
 
 function getFallEnvInfo(d) {
@@ -1216,7 +1212,7 @@ function apply(id, j) {
   if (id === 'pharmacy') normalizePharmacy(j);
   if (id === 'fall') normalizeFall(j);
   const d = S[id] = Object.assign(S[id] || {}, j);
-  seen[id] = Date.now(); agg(id, j);
+  seen[id] = Date.now(); everOn[id] = true; agg(id, j);
   for (const k in j) {
     if (typeof j[k] === 'number') {
       (Hist[id][k] = Hist[id][k] || []).push([Date.now(), j[k]]);
@@ -1239,18 +1235,23 @@ function apply(id, j) {
 function offCheck() {
   IDS.forEach(id => {
     const k = id + '|Mất kết nối';
-    if (!(seen[id] || stat[id])) return;
-    if (!online(id)) mkAlert(id, 'Mất kết nối', 'p2');
-    else clAlert(k);
+    if (online(id)) { clAlert(k); return; }
+    if (everOn[id]) mkAlert(id, 'Mất kết nối', 'p2');
   });
 }
 
 function cmd(id, v, btn) {
   if (!can('ctl')) return toast('Tài khoản Khách chỉ được xem');
   if (!client?.connected) return toast('Chưa kết nối MQTT Broker, không thể gửi lệnh!', 3500);
+  const pre = $('#pre').value.trim();
+  if (!pre) return toast('Thiếu Topic Prefix!', 3500);
   if (btn) { const old = btn.textContent; btn.disabled = true; btn.textContent = 'Đang gửi...'; setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 1200); }
   uev(`${user.name} gửi lệnh ${v} → ${N[id].n}`);
-  client.publish(`${$('#pre').value}/${id}/cmd`, v);
+  client.publish(`${pre}/${id}/cmd`, v);
+}
+
+function alertSyncPatch(item, extra) {
+  return Object.assign({ t: item.t, id: item.id, msg: item.msg, sev: item.sev, end: item.end ?? null }, extra);
 }
 
 function claimAlert(docId) {
@@ -1261,7 +1262,7 @@ function claimAlert(docId) {
   item.assignedBy = user.name;
   item.assignedAt = item.assignedAt || now;
   item.dispatchAck = true;
-  cSet('alerts/' + docId, { assignedTo: item.assignedTo, assignedBy: item.assignedBy, assignedAt: item.assignedAt, dispatchAck: true });
+  cSet('alerts/' + docId, alertSyncPatch(item, { assignedTo: item.assignedTo, assignedBy: item.assignedBy, assignedAt: item.assignedAt, dispatchAck: true }));
   ver++;
   uev(`🏃 ${user.name} đang tới xử lý: ${N[item.id]?.n || item.id} – ${item.msg}`);
   toast(`✔ Đã nhận sự cố: ${item.msg}`, 3000, true);
@@ -1304,7 +1305,7 @@ function confirmDispatch() {
   item.assignedAt = now;
   item.dispatchNote = note;
   item.dispatchAck = false;
-  cSet('alerts/' + item.docId, { assignedTo, assignedBy: user.name, assignedAt: now, dispatchNote: note, dispatchAck: false });
+  cSet('alerts/' + item.docId, alertSyncPatch(item, { assignedTo, assignedBy: user.name, assignedAt: now, dispatchNote: note, dispatchAck: false }));
   ver++;
   uev(`📢 ${user.name} điều phối ${assignedTo.name} xử lý: ${N[item.id]?.n || item.id} – ${item.msg}${note ? ' (' + note + ')' : ''}`);
   toast(`✔ Đã điều phối ${assignedTo.name}`, 3000, true);
@@ -1314,7 +1315,7 @@ function confirmDispatch() {
 function ackDispatch(docId) {
   const item = ALERTS.find(a => a.docId === docId); if (!item) return;
   item.dispatchAck = true;
-  cSet('alerts/' + docId, { dispatchAck: true });
+  cSet('alerts/' + docId, alertSyncPatch(item, { dispatchAck: true }));
   ver++;
   uev(`🏃 ${user.name} xác nhận nhận lệnh điều phối: ${N[item.id]?.n || item.id}`);
   toast('✔ Đã xác nhận đang tới', 2500, true);
@@ -1354,7 +1355,7 @@ function ackA(docId) {
   const item = ALERTS.find(a => a.docId === docId); if (!item) return;
   const note = prompt('Ghi chú xử lý (bỏ trống nếu không cần):', ''); if (note === null) return;
   item.ack = { by: user.name + ' (' + ROLE[user.role] + ')', at: Date.now(), note: note.trim() };
-  cSet('alerts/' + docId, { ack: item.ack });
+  cSet('alerts/' + docId, alertSyncPatch(item, { ack: item.ack }));
   ver++;
   uev(`${user.name} xác nhận: ${(N[item.id] || {}).n || item.id} – ${item.msg}${item.ack.note ? ' (' + item.ack.note + ')' : ''}`, 'ok');
   toast('✔ Đã xác nhận xử lý xong', 2500, true);
@@ -1454,12 +1455,13 @@ function renderTriage() {
     const assignee = a.assignedTo
       ? `<span>🏃 ${esc(a.assignedTo.name)} ${a.assignedAt ? '(' + fDur(a.assignedAt - a.t) + ')' : ''}</span>`
       : `<span style="color:var(--warn)">⏳ Chưa ai nhận</span>`;
-    const btnClaim = can('ctl') && (!a.assignedTo || a.assignedTo.uid !== user.uid)
+    const btnClaim = !a.ack && can('ctl') && (!a.assignedTo || a.assignedTo.uid !== user.uid)
       ? `<button class="btn-sm" onclick="claimAlert('${a.docId}')">🏃 Tôi đang tới</button>` : '';
-    const btnDispatch = can('cfg')
+    const btnDispatch = !a.ack && can('cfg')
       ? `<button class="btn-sm g" onclick="openDispatch('${a.docId}')">📢 Điều phối</button>` : '';
     const btnAck = can('ctl') && !a.ack
-      ? `<button class="btn-sm btn-ok" onclick="ackA('${a.docId}')">✔ Xử lý xong</button>` : '';
+      ? `<button class="btn-sm btn-ok" onclick="ackA('${a.docId}')">✔ Xử lý xong</button>`
+      : (a.ack ? `<span class="badge ok">✔ ${esc(a.ack.by)} đã xử lý</span>` : '');
     return `
       <div class="triage-card sev-${lv}${escalated ? ' escalated' : ''}">
         <div class="triage-main">
@@ -1619,55 +1621,6 @@ function renderFallBoxHtml(showGoBtn) {
     </div>`;
 }
 
-function renderGatewayBoxHtml() {
-  const r = S.room || {}, p = S.pharmacy || {};
-  if (r.sys_pri == null) return '';
-
-  const pri = GW_PRI_MAP[r.sys_pri] || GW_PRI_MAP[4];
-  const mask = r.nodes_mask || 0;
-  const n2 = (mask & 1) !== 0, n3 = (mask & 2) !== 0, n4 = (mask & 4) !== 0;
-  const nodePill = (lbl, ok) => `<span class="badge ${ok ? 'ok' : 'bad'}">${lbl}: ${ok ? 'ESP-NOW OK' : 'Offline'}</span>`;
-
-  const boxCls = 'fall-box' + (pri.box ? ' ' + pri.box : (!online('room') ? ' off' : ''));
-  const dualTxt = DUAL_ALERT_MAP[r.dual || 0] || '🟢 Bình thường';
-  const extraTxt = p.extra_open === 1
-    ? '🔴 Lấy sai giờ / Nguy cơ quá liều!'
-    : (p.cap_open === 1 ? '🟡 Quên đóng nắp / Che IR > 2p' : '🟢 Bình thường (Giữ IR 4s)');
-  const bannerTxt = r.gw_banner ? String(r.gw_banner) : 'HE THONG AN TOAN';
-
-  const offBtn = (p.extra_open === 1 || p.medSt === 1)
-    ? `<button class="btn-sm btn-danger" ${can('ctl') ? '' : 'disabled'} onclick="cmd('pharmacy','OFF',this)">🔇 Tắt nhắc / Xóa cảnh báo</button>`
-    : '';
-
-  return `
-    <div class="${boxCls}">
-      <div class="fall-box-head">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <b>🧠 Gateway ESP 1 (Phòng bệnh trung tâm)</b>
-          <span class="badge ${pri.cls}">${pri.text}</span>
-        </div>
-        <div class="gw-nodes">${nodePill('ESP2 Sinh hiệu', n2)}${nodePill('ESP3 Té ngã', n3)}${nodePill('ESP4 Hộp thuốc', n4)}${offBtn}</div>
-      </div>
-      <div class="fall-box-grid">
-        <div class="fall-item">
-          <span class="lbl">Điều phối ưu tiên tại chỗ</span>
-          <b class="val">${esc(bannerTxt)}</b>
-          <small class="sub">Giờ RTC thuốc: ${esc(p.rtcStr || '--')} · Ưu tiên mức ${r.sys_pri}</small>
-        </div>
-        <div class="fall-item">
-          <span class="lbl">Chẩn đoán kép (ESP 1 + ESP 2)</span>
-          <b class="val">${esc(dualTxt)}</b>
-          <small class="sub">Tự so chéo SpO₂/Thân nhiệt với MQ-135/DHT11 phòng</small>
-        </div>
-        <div class="fall-item">
-          <span class="lbl">An toàn hộp thuốc (ESP 4 · IR 4 giây)</span>
-          <b class="val">${esc(extraTxt)}</b>
-          <small class="sub">Đã lấy: ${p.taken ?? 0} · Bỏ lỡ: ${p.missed ?? 0}</small>
-        </div>
-      </div>
-    </div>`;
-}
-
 function rOv() {
   const active = Object.values(ACT);
   const p1 = active.filter(a => normSev(a.sev) === 'p1').length;
@@ -1684,19 +1637,20 @@ function rOv() {
   const on = IDS.filter(online).length;
   const comp = getMedCompliance();
   const outTemp = S.fall?.temp != null ? `${S.fall.temp.toFixed(1)}°C` : '--';
+  const medKpi = comp.due
+    ? `${comp.pct}% (${comp.taken}/${comp.due})`
+    : (S.pharmacy?.taken != null ? `${S.pharmacy.taken} lượt` : '--');
   const K = [
     ['Cảnh báo chưa xử lý', ALERTS.filter(a => !a.ack).length],
     ['ESP32 online', on + '/4'],
     ['Tủ thuốc (T / H)', (S.pharmacy?.temp != null ? S.pharmacy.temp.toFixed(1) + '°C' : '--') + ' / ' + (S.pharmacy?.hum != null ? S.pharmacy.hum.toFixed(0) + '%' : '--')],
-    ['Tuân thủ thuốc', comp.due ? `${comp.pct}% (${comp.taken}/${comp.due})` : (S.pharmacy?.taken ?? '--')],
+    ['Tuân thủ thuốc', medKpi],
     ['Nhiệt độ ngoài trời', outTemp],
     ['Cầu nối 24/7', bridgeOn() ? 'Online' : 'Tắt']
   ];
   $('#ov-k').innerHTML = K.map(k => `<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('');
   const ovFall = $('#ov-fall');
   if (ovFall) ovFall.innerHTML = renderFallBoxHtml(true);
-  const ovGw = $('#ov-gw');
-  if (ovGw) ovGw.innerHTML = renderGatewayBoxHtml();
   renderBeds();
   $('#ov-e').innerHTML = EV.slice(0, 8).map(e => `<div class="${e.type}">${fT(e.t)} — ${esc(e.text)}</div>`).join('') || '<div>Chưa có sự kiện</div>';
 }
@@ -1707,10 +1661,6 @@ function rNode(id) {
   if (id === 'fall') {
     const fc = $('#fall-detail-card');
     if (fc) fc.innerHTML = renderFallBoxHtml(false);
-  }
-  if (id === 'room') {
-    const rgc = $('#room-gw-card');
-    if (rgc) rgc.innerHTML = renderGatewayBoxHtml();
   }
   const b = $('#b-' + id);
   b.textContent = !online(id) ? 'offline' : (worst ? SEV_LABEL[worst] : 'ổn định');
@@ -1831,9 +1781,16 @@ function resetTH() {
 
 function sendCfg(id) {
   if (!client?.connected) return;
-  const payload = { interval: CFG[id], th: TH };
-  if (id === 'pharmacy') payload.schedule = MED_SCH;
-  client.publish(`${$('#pre').value}/${id}/config`, JSON.stringify(payload), { retain: true });
+  const pre = $('#pre').value.trim();
+  if (!pre) return;
+  const payload = { interval: CFG[id] };
+  if (id === 'room') payload.th = { rTmin: TH.rTmin, rTmax: TH.rTmax, co2: TH.co2 };
+  else if (id === 'vitals') payload.th = { hrMin: TH.hrMin, hrMax: TH.hrMax, spo2: TH.spo2, fever: TH.fever };
+  else if (id === 'pharmacy') {
+    payload.th = { pTmin: TH.pTmin, pTmax: TH.pTmax, pHmax: TH.pHmax };
+    payload.schedule = MED_SCH.map(x => ({ h: x.h, m: x.m }));
+  }
+  client.publish(`${pre}/${id}/config`, JSON.stringify(payload), { retain: true });
 }
 
 // ==================================================
@@ -1987,6 +1944,7 @@ $('#conn').onclick = () => {
   if (client) client.end(true);
   const p = $('#pre').value.trim(), mu = $('#muser').value.trim(), mp = $('#mpass').value;
   if (!p) return toast('Vui lòng nhập Topic Prefix trước khi kết nối', 3500);
+  IDS.forEach(id => { delete stat[id]; delete statAt[id]; delete statRetain[id]; delete everOn[id]; });
   localStorage.hpre = p; localStorage.hmuser = mu; savePrefs();
   $('#st').textContent = 'Đang kết nối...';
   const opts = { clientId: 'web-' + Math.random().toString(16).slice(2, 8), reconnectPeriod: 3000 };
@@ -1995,10 +1953,16 @@ $('#conn').onclick = () => {
   client.on('connect', () => { $('#st').textContent = 'Đã kết nối ✔'; client.subscribe([`${p}/+/data`, `${p}/+/status`]); claimWriter(); });
   client.on('close', () => $('#st').textContent = 'Mất kết nối broker');
   client.on('error', e => $('#st').textContent = 'Lỗi: ' + e.message);
-  client.on('message', (t, b) => {
+  client.on('message', (t, b, pkt) => {
     const parts = t.split('/'), id = parts[parts.length - 2], k = parts[parts.length - 1];
     if (!N[id]) return;
-    if (k === 'status') { stat[id] = b.toString(); offCheck(); return render(); }
+    if (k === 'status') {
+      const s = b.toString();
+      stat[id] = s; statAt[id] = Date.now(); statRetain[id] = !!pkt?.retain;
+      if (s === 'online' && !pkt?.retain) everOn[id] = true;
+      offCheck();
+      return render();
+    }
     try { const j = JSON.parse(b.toString()); if (j.interval) CFG[id] = j.interval; apply(id, j); } catch (e) {}
   });
 };
