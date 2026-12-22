@@ -85,10 +85,13 @@ const N = {
       ['hum', 'Độ ẩm', '%', 0],
       ['co2', 'CO₂ / MQ-135', 'ppm', 0],
       ['airStr', 'Chất lượng khí'],
-      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']]
+      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']],
+      ['dualStr', 'Chẩn đoán kép']
     ],
     k: 'fan', c: [['Bật quạt', 'ON'], ['Tắt quạt', 'OFF']],
     r: d => [
+      (d.dual === 1) && ['Chẩn đoán kép (ESP1+ESP2): Thiếu khí/ô nhiễm, cần mở cửa gió!', 'p1'],
+      (d.dual === 2) && ['Chẩn đoán kép (ESP1+ESP2): Phòng nóng ẩm + Sinh hiệu bất thường!', 'p2'],
       (d.temp != null && (d.temp > TH.rTmax || d.temp < TH.rTmin)) && ['Nhiệt độ phòng bất thường', 'p3'],
       (d.air_lv === 2) && ['Không khí phòng ô nhiễm nặng (MQ-135)!', 'p2'],
       (d.air_lv !== 2 && d.co2 != null && d.co2 > TH.co2) && ['CO₂ / Khí phòng cao', 'p3']
@@ -141,16 +144,13 @@ const N = {
       ['taken', 'Lượt lấy hôm nay', '', 0],
       ['rtcStr', 'Giờ RTC tủ thuốc'],
       ['tempStatusStr', 'Trạng thái DHT11'],
-      ['extraOpenStr', 'An toàn mở hộp'],
-      ['dualStr', 'Chẩn đoán kép']
+      ['extraOpenStr', 'An toàn mở hộp']
     ],
     k: 'buzzer', c: [['Nhắc uống ngay', 'ON'], ['Tắt còi nhắc', 'OFF']],
     r: d => [
       (d.temp != null && (d.temp > TH.pTmax || d.temp < TH.pTmin)) && ['Nhiệt độ tủ thuốc ngoài ngưỡng GSP', 'p2'],
       (d.medSt === 3) && ['Bệnh nhân quá 10 phút chưa lấy thuốc!', 'p2'],
       (d.extra_open === 1) && ['Lấy thuốc sai giờ / Nguy cơ quá liều!', 'p2'],
-      (d.dual === 1) && ['Chẩn đoán kép (ESP1+ESP2): Thiếu khí/ô nhiễm, cần mở cửa gió!', 'p1'],
-      (d.dual === 2) && ['Chẩn đoán kép (ESP1+ESP2): Phòng nóng ẩm + Sinh hiệu bất thường!', 'p2'],
       (d.hum != null && d.hum > TH.pHmax) && ['Độ ẩm tủ thuốc vượt ngưỡng', 'p3'],
       (d.cap_open === 1) && ['Quên đóng nắp / Che IR quá 2 phút', 'p3'],
       (d.medSt === 1) && ['Đang nhắc đến giờ uống thuốc', 'p3']
@@ -936,13 +936,13 @@ IDS.forEach(id => {
       </table>
       <div class="mut" style="margin-top:8px">Đèn vàng sáng trước 30 phút • Đèn đỏ + còi kêu đúng giờ tối đa 10 phút • Đưa tay vào cảm biến IR để xác nhận đã lấy thuốc.</div>
     </div>` : (id === 'fall' ? `<div id="fall-detail-card"></div>` : '');
-  const gwPharmCard = id === 'pharmacy' ? `<div id="pharm-gw-card"></div>` : '';
+  const gwRoomCard = id === 'room' ? `<div id="room-gw-card"></div>` : '';
 
   $('#node-pages').insertAdjacentHTML('beforeend', `
     <section id="p-${id}">
       <h2>${o.ic} ${o.n} <span class="badge" id="b-${id}">offline</span></h2>
       <div class="grid" id="t-${id}">${o.m.map(x => `<div class="card kpi"><span>${x[1]}</span><b id="v-${id}-${x[0]}">--</b></div>`).join('')}</div>
-      ${gwPharmCard}${extraCard}
+      ${gwRoomCard}${extraCard}
       <div class="card">
         <div class="row"><select id="ms-${id}" onchange="rNode('${id}')">${nm}</select><span class="mut">Biểu đồ 60 điểm gần nhất (di chuột để xem chi tiết)</span></div>
         <canvas id="cv-${id}"></canvas>
@@ -1098,6 +1098,7 @@ function normalizeRoom(j) {
     if (!('hum' in j)) delete S.room.hum;
   }
   if (j.air_lv != null) j.airStr = AIR_LV_MAP[j.air_lv] || '--';
+  if ('dual' in j) j.dualStr = DUAL_ALERT_MAP[j.dual] || '🟢 Bình thường';
 }
 
 function normalizeVitals(j) {
@@ -1619,22 +1620,22 @@ function renderFallBoxHtml(showGoBtn) {
 }
 
 function renderGatewayBoxHtml() {
-  const d = S.pharmacy || {};
-  if (d.sys_pri == null) return '';
+  const r = S.room || {}, p = S.pharmacy || {};
+  if (r.sys_pri == null) return '';
 
-  const pri = GW_PRI_MAP[d.sys_pri] || GW_PRI_MAP[4];
-  const mask = d.nodes_mask || 0;
-  const n1 = (mask & 1) !== 0, n2 = (mask & 2) !== 0, n3 = (mask & 4) !== 0;
+  const pri = GW_PRI_MAP[r.sys_pri] || GW_PRI_MAP[4];
+  const mask = r.nodes_mask || 0;
+  const n2 = (mask & 1) !== 0, n3 = (mask & 2) !== 0, n4 = (mask & 4) !== 0;
   const nodePill = (lbl, ok) => `<span class="badge ${ok ? 'ok' : 'bad'}">${lbl}: ${ok ? 'ESP-NOW OK' : 'Offline'}</span>`;
 
-  const boxCls = 'fall-box' + (pri.box ? ' ' + pri.box : (!online('pharmacy') ? ' off' : ''));
-  const dualTxt = DUAL_ALERT_MAP[d.dual || 0] || '🟢 Bình thường';
-  const extraTxt = d.extra_open === 1
+  const boxCls = 'fall-box' + (pri.box ? ' ' + pri.box : (!online('room') ? ' off' : ''));
+  const dualTxt = DUAL_ALERT_MAP[r.dual || 0] || '🟢 Bình thường';
+  const extraTxt = p.extra_open === 1
     ? '🔴 Lấy sai giờ / Nguy cơ quá liều!'
-    : (d.cap_open === 1 ? '🟡 Quên đóng nắp / Che IR > 2p' : '🟢 Bình thường (Giữ IR 4s)');
-  const bannerTxt = d.gw_banner ? String(d.gw_banner) : 'HE THONG AN TOAN';
+    : (p.cap_open === 1 ? '🟡 Quên đóng nắp / Che IR > 2p' : '🟢 Bình thường (Giữ IR 4s)');
+  const bannerTxt = r.gw_banner ? String(r.gw_banner) : 'HE THONG AN TOAN';
 
-  const offBtn = (d.extra_open === 1 || d.medSt === 1)
+  const offBtn = (p.extra_open === 1 || p.medSt === 1)
     ? `<button class="btn-sm btn-danger" ${can('ctl') ? '' : 'disabled'} onclick="cmd('pharmacy','OFF',this)">🔇 Tắt nhắc / Xóa cảnh báo</button>`
     : '';
 
@@ -1642,16 +1643,16 @@ function renderGatewayBoxHtml() {
     <div class="${boxCls}">
       <div class="fall-box-head">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <b>🧠 Gateway ESP 4 (Hộp thuốc trung tâm)</b>
+          <b>🧠 Gateway ESP 1 (Phòng bệnh trung tâm)</b>
           <span class="badge ${pri.cls}">${pri.text}</span>
         </div>
-        <div class="gw-nodes">${nodePill('ESP1 Phòng', n1)}${nodePill('ESP2 Sinh hiệu', n2)}${nodePill('ESP3 Té ngã', n3)}${offBtn}</div>
+        <div class="gw-nodes">${nodePill('ESP2 Sinh hiệu', n2)}${nodePill('ESP3 Té ngã', n3)}${nodePill('ESP4 Hộp thuốc', n4)}${offBtn}</div>
       </div>
       <div class="fall-box-grid">
         <div class="fall-item">
           <span class="lbl">Điều phối ưu tiên tại chỗ</span>
           <b class="val">${esc(bannerTxt)}</b>
-          <small class="sub">Giờ RTC gốc: ${esc(d.rtcStr || '--')} · Ưu tiên mức ${d.sys_pri}</small>
+          <small class="sub">Giờ RTC thuốc: ${esc(p.rtcStr || '--')} · Ưu tiên mức ${r.sys_pri}</small>
         </div>
         <div class="fall-item">
           <span class="lbl">Chẩn đoán kép (ESP 1 + ESP 2)</span>
@@ -1659,9 +1660,9 @@ function renderGatewayBoxHtml() {
           <small class="sub">Tự so chéo SpO₂/Thân nhiệt với MQ-135/DHT11 phòng</small>
         </div>
         <div class="fall-item">
-          <span class="lbl">An toàn hộp thuốc (IR 4 giây)</span>
+          <span class="lbl">An toàn hộp thuốc (ESP 4 · IR 4 giây)</span>
           <b class="val">${esc(extraTxt)}</b>
-          <small class="sub">Đã lấy: ${d.taken ?? 0} · Bỏ lỡ: ${d.missed ?? 0}</small>
+          <small class="sub">Đã lấy: ${p.taken ?? 0} · Bỏ lỡ: ${p.missed ?? 0}</small>
         </div>
       </div>
     </div>`;
@@ -1707,9 +1708,9 @@ function rNode(id) {
     const fc = $('#fall-detail-card');
     if (fc) fc.innerHTML = renderFallBoxHtml(false);
   }
-  if (id === 'pharmacy') {
-    const pgc = $('#pharm-gw-card');
-    if (pgc) pgc.innerHTML = renderGatewayBoxHtml();
+  if (id === 'room') {
+    const rgc = $('#room-gw-card');
+    if (rgc) rgc.innerHTML = renderGatewayBoxHtml();
   }
   const b = $('#b-' + id);
   b.textContent = !online(id) ? 'offline' : (worst ? SEV_LABEL[worst] : 'ổn định');
