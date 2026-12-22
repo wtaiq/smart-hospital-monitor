@@ -107,7 +107,12 @@
       <div id="triage-list" class="triage-list"></div>
       <div class="grid" id="ov-k"></div>
       <div id="ov-fall"></div>
-      <h3>📡 4 ESP32 Thời Gian Thực</h3>
+      <div class="row" style="justify-content:space-between;margin:14px 0 8px">
+        <h3 style="margin:0">📡 4 ESP32 Thời Gian Thực</h3>
+        <div class="row btns" style="margin:0">
+          <button type="button" class="btn-sm btn-danger" onclick="resetAllEsp32(this)">🔄 Reset tất cả 4 ESP32</button>
+        </div>
+      </div>
       <div class="node-grid" id="ov-nodes"></div>
       <h3>🛏 Sơ đồ giường bệnh &amp; khu vực IoT</h3>
       <div class="bed-grid" id="ov-beds"></div>

@@ -75,10 +75,9 @@ const N = {
       ['co2', 'MQ-135 (ADC)', '', 0],
       ['mq_pct', 'Mức khí MQ-135', '%', 0],
       ['airStr', 'Chất lượng khí'],
-      ['fan', 'Quạt', '', 0, ['Tắt', 'Bật']],
       ['buzzer', 'Còi phòng', '', 0, ['Tắt', 'Đang kêu']]
     ],
-    k: 'fan', c: [['Bật quạt', 'ON'], ['Tắt quạt', 'OFF']],
+    k: 'buzzer', c: [['Bật còi', 'ON'], ['Tắt còi', 'OFF']],
     r: d => [
       (d.temp != null && (d.temp > TH.rTmax || d.temp < TH.rTmin)) && ['Nhiệt độ phòng bất thường', 'p3'],
       (d.air_lv === 2) && ['Không khí phòng ô nhiễm nặng (MQ-135)!', 'p2'],
@@ -1112,6 +1111,7 @@ function normalizeRoom(j) {
     if (!('temp' in j)) delete S.room.temp;
     if (!('hum' in j)) delete S.room.hum;
   }
+  if (j.buzzer == null && j.fan != null) j.buzzer = j.fan;
   if (j.air_lv != null) j.airStr = AIR_LV_MAP[j.air_lv] || '--';
 }
 
@@ -1268,6 +1268,18 @@ function cmd(id, v, btn) {
   if (btn) { const old = btn.textContent; btn.disabled = true; btn.textContent = 'Đang gửi...'; setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 1200); }
   uev(`${user.name} gửi lệnh ${v} → ${N[id].n}`);
   client.publish(`${pre}/${id}/cmd`, v);
+}
+
+function resetAllEsp32(btn) {
+  if (!can('ctl')) return toast('Tài khoản Khách chỉ được xem');
+  if (!client?.connected) return toast('Chưa kết nối MQTT Broker!', 3500);
+  const pre = $('#pre').value.trim();
+  if (!pre) return toast('Thiếu Topic Prefix!', 3500);
+  if (!confirm('Gửi lệnh Reset (RESTART) tới cả 4 ESP32?')) return;
+  if (btn) { const old = btn.textContent; btn.disabled = true; btn.textContent = 'Đang gửi...'; setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 2000); }
+  IDS.forEach(id => client.publish(`${pre}/${id}/cmd`, 'RESTART'));
+  uev(`${user.name} gửi lệnh Reset tới cả 4 ESP32`);
+  toast('🔄 Đã gửi lệnh Reset tới cả 4 ESP32', 3500, true);
 }
 
 function alertSyncPatch(item, extra) {
@@ -1682,7 +1694,7 @@ function renderOverviewNodes() {
         <div class="mt">MQ-135<b>${mqVal}</b></div>
         <div class="air-bar"><div class="air-fill lv${lv}" style="width:${d.mq_pct != null ? pct : 0}%"></div></div>
         <div class="mt">Không khí<b>${esc(d.airStr || '--')}</b></div>
-        <div class="mt">Quạt / Còi<b>${d.fan ? 'Bật' : (d.fan === 0 ? 'Tắt' : '--')} / ${d.buzzer ? 'Kêu' : (d.buzzer === 0 ? 'Tắt' : '--')}</b></div>`;
+        <div class="mt">Còi phòng<b>${d.buzzer ? '🔴 Đang kêu' : (d.buzzer === 0 ? 'Tắt' : '--')}</b></div>`;
     } else if (id === 'vitals') {
       body = `
         <div class="mt">Nhịp tim / SpO₂<b>${d.hr != null ? d.hr + ' bpm' : '--'} · ${d.spo2 != null ? d.spo2 + '%' : '--'}</b></div>
