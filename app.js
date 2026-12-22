@@ -181,7 +181,7 @@ const seenCallouts = new Set();
 const TAB_ID = Math.random().toString(36).slice(2, 8);
 
 IDS.forEach(i => { Hist[i] = Hist[i] || {}; CFG[i] = 2; });
-$('#pre').value = localStorage.hpre || '';
+$('#pre').value = localStorage.hpre || 'bv-tai-7k3q9x';
 $('#muser').value = localStorage.hmuser || '';
 $('#sh-note').value = localStorage.hShNote || '';
 if (localStorage.hTheme) document.documentElement.dataset.theme = localStorage.hTheme;
@@ -556,6 +556,9 @@ function enter(u) {
   uev('Đăng nhập: ' + u.name + ' (' + ROLE[u.role] + ')');
   startSync(); renderPresence(); medSchBuild(); go('overview');
   if (u.role === 'doctor') { usCount(); apCard(); }
+  if (!client && $('#url').value.trim() && $('#pre').value.trim() && typeof $('#conn').onclick === 'function') {
+    $('#conn').onclick();
+  }
 }
 
 async function logout() {
@@ -667,7 +670,7 @@ function startSync() {
   }, fsWarn);
   fs.doc('config/thresholds').onSnapshot(d => { if (d.exists) { TH = Object.assign({}, TH0, d.data()); if (page === 'thresholds') thBuild(); } }, fsWarn);
   fs.doc('config/devices').onSnapshot(d => { if (d.exists) { Object.assign(CFG, d.data()); if (page === 'devices') dvBuild(); } }, fsWarn);
-  fs.doc('config/medSchedule').onSnapshot(d => { if (d.exists && Array.isArray(d.data().list)) { MED_SCH = d.data().list; localStorage.hMedSch = JSON.stringify(MED_SCH); medSchBuild(); } }, fsWarn);
+  fs.doc('config/medSchedule').onSnapshot(d => { if (d.exists && Array.isArray(d.data().list)) { MED_SCH = d.data().list; localStorage.hMedSch = JSON.stringify(MED_SCH); medSchBuild(); if (page === 'overview') rOv(); } }, fsWarn);
   fs.doc('config/writer').onSnapshot(d => { writerLoaded = true; if (d.exists) writerInfo = d.data(); claimWriter(); renderPresence(); }, fsWarn);
   fs.doc('config/presence').onSnapshot(d => { if (d.exists) { presenceMap = d.data() || {}; renderPresence(); } }, fsWarn);
   fs.doc('config/bridge').onSnapshot(d => { bridgeLoaded = true; bridgeAt = d.exists ? (d.data().lastSeen || 0) : 0; claimWriter(); renderPresence(); }, fsWarn);
@@ -1878,7 +1881,10 @@ function applyPharmPreset(mode) {
 
 function saveTH() {
   if (!can('cfg')) return toast('Chỉ Trưởng khoa được chỉnh ngưỡng');
-  Object.keys(THL).forEach(k => TH[k] = +$('#th-' + k).value);
+  Object.keys(THL).forEach(k => {
+    const el = $('#th-' + k);
+    if (el && el.value !== '' && !isNaN(+el.value)) TH[k] = +el.value;
+  });
   localStorage.hTH = JSON.stringify(TH);
   cSet('config/thresholds', TH);
   IDS.forEach(sendCfg);
@@ -1897,7 +1903,7 @@ function resetTH() {
 }
 
 function sendCfg(id) {
-  if (!client?.connected) return;
+  if (!id || !N[id] || !client?.connected) return;
   const pre = $('#pre').value.trim();
   if (!pre) return;
   const payload = { interval: CFG[id] };
